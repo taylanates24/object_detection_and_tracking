@@ -44,7 +44,7 @@ To get started, follow these steps:
 1- Clone this repository to your local machine.
 
 ```
-git clone https://github.com/taylanates24/detection_and_tracking.git
+git clone https://github.com/taylanates24/object_detection_and_tracking.git
 ```
 2 - Build a docker image and create a container from docker image  (recommended)
 
@@ -82,11 +82,7 @@ python3 inference.py --infer_cfg inference.yaml
 
 ## The Algorithm
 
-When writing this repository, I used the following papers:
-
-1) [Optimized Object Tracking Technique Using Kalman Filter](https://arxiv.org/abs/2103.05467)
-
-2) [Simple Online and Realtime Tracking](https://arxiv.org/abs/1602.00763)
+The papers and repositories behind this code are listed under [Credits](#credits).
 
 The overall algorithm is as follows:
 
@@ -112,3 +108,18 @@ If you want a more detailed explanation of Kalman Filter, TensorRT, SORT algorit
 
 3) [Real-Time Object Detection And Tracking With TensorRT, Kalman Filter, and SORT Algorithm: Part 3 Kalman Filter and SORT Algorithm](https://medium.com/@taylan.ates417311/real-time-object-detection-and-tracking-with-tensorrt-kalman-filter-and-sort-algorithm-part-3-433d810ebc44)
 
+## Credits
+
+This project builds on the following work.
+
+Papers:
+
+1) [Optimized Object Tracking Technique Using Kalman Filter](https://arxiv.org/abs/2103.05467)
+
+2) [Simple Online and Realtime Tracking](https://arxiv.org/abs/1602.00763)
+
+Repositories:
+
+1) [kcg2015/Vehicle-Detection-and-Tracking](https://github.com/kcg2015/Vehicle-Detection-and-Tracking): parts of the tracking code (`tracker.py`, `process.py` and the `process_frame` function in `inference.py`) are adapted from this repository.
+
+2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` that assigns detections to trackers closely follows the structure of the one there.
