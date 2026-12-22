@@ -44,7 +44,7 @@ To get started, follow these steps:
 1- Clone this repository to your local machine.
 
 ```
-git clone https://github.com/taylanates24/detection_and_tracking.git
+git clone https://github.com/taylanates24/object_detection_and_tracking.git
 ```
 2 - Build a docker image and create a container from docker image  (recommended)
 
