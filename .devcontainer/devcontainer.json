@@ -9,7 +9,6 @@
 	"runArgs": [
 		"--gpus", "all",
 		//"-v", "${env:HOME}${env:USERPROFILE}/.ssh:/root/.ssh-localhost:ro",
-		//"-v", "/media/NAS/DataScienceShared/datasets/vision/structured/coco:/data",
 		//"-p", "1414:1414",
 
 		//for GUI
