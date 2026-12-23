@@ -3,7 +3,8 @@
 Boxes use the order of the detector: y1, x1, y2, x2.
 """
 
-from typing import Callable, Dict, List, NamedTuple, Tuple
+from collections.abc import Callable
+from typing import NamedTuple
 
 
 class Detection(NamedTuple):
@@ -24,21 +25,21 @@ class Settings(NamedTuple):
 
 class Scene(NamedTuple):
     frame_count: int
-    detections: Callable[[int], List[Detection]]
+    detections: Callable[[int], list[Detection]]
     settings: Settings = Settings()
 
-    def frames(self) -> List[List[Detection]]:
+    def frames(self) -> list[list[Detection]]:
         return [self.detections(frame) for frame in range(self.frame_count)]
 
 
 def _box(
-    y: float, x: float, size: Tuple[float, float], label: int = 2, score: float = 0.9
+    y: float, x: float, size: tuple[float, float], label: int = 2, score: float = 0.9
 ) -> Detection:
     height, width = size
     return Detection(y, x, y + height, x + width, label, score)
 
 
-def straight(frame: int) -> List[Detection]:
+def straight(frame: int) -> list[Detection]:
     """Constant velocities, including one too slow and one too fast for the tracker."""
     boxes = [
         _box(100, 100 + 0.6 * frame, (80, 60)),
@@ -54,7 +55,7 @@ def straight(frame: int) -> List[Detection]:
     return boxes
 
 
-def crossing(frame: int) -> List[Detection]:
+def crossing(frame: int) -> list[Detection]:
     """Two objects of different classes pass each other."""
     return [
         _box(200, 100 + 9.0 * frame, (100, 80), 2, 0.9),
@@ -62,7 +63,7 @@ def crossing(frame: int) -> List[Detection]:
     ]
 
 
-def short_loss(frame: int) -> List[Detection]:
+def short_loss(frame: int) -> list[Detection]:
     """An object goes undetected for two and then for three frames."""
     boxes = [_box(100, 100 + 4.0 * frame, (80, 80), 2, 0.9)]
     if frame not in (10, 11, 20, 21, 22):
@@ -72,7 +73,7 @@ def short_loss(frame: int) -> List[Detection]:
     return boxes
 
 
-def long_loss(frame: int) -> List[Detection]:
+def long_loss(frame: int) -> list[Detection]:
     """An object returns after 70 frames while new objects keep arriving."""
     boxes = [_box(100, 100 + 1.5 * frame, (80, 80))]
     if frame < 10 or frame >= 80:  # returns to the same place
@@ -87,7 +88,7 @@ def long_loss(frame: int) -> List[Detection]:
     return boxes
 
 
-def low_score(frame: int) -> List[Detection]:
+def low_score(frame: int) -> list[Detection]:
     """Scores near the detector threshold, gaps, a flickering class and isolated hits."""
     boxes = [_box(100, 100 + 2.0 * frame, (80, 80), 3 if frame % 7 == 3 else 2, 0.95)]
     if frame % 3 != 2:
@@ -101,7 +102,7 @@ def low_score(frame: int) -> List[Detection]:
     return boxes
 
 
-def empty_frames(frame: int) -> List[Detection]:
+def empty_frames(frame: int) -> list[Detection]:
     """Frames without any detection: at the start, for two frames and for eight."""
     if frame < 3 or frame in (10, 11) or 18 <= frame < 26:
         return []
@@ -111,7 +112,7 @@ def empty_frames(frame: int) -> List[Detection]:
     ]
 
 
-def skip_frames(frame: int) -> List[Detection]:
+def skip_frames(frame: int) -> list[Detection]:
     """Two objects, run with the detector on every other frame."""
     return [
         _box(100, 100 + 6.0 * frame, (80, 80)),
@@ -119,7 +120,7 @@ def skip_frames(frame: int) -> List[Detection]:
     ]
 
 
-def crowd(frame: int) -> List[Detection]:
+def crowd(frame: int) -> list[Detection]:
     """24 objects on a grid; four leave and later four appear at once."""
     boxes = []
     for i in range(24):
@@ -135,7 +136,7 @@ def crowd(frame: int) -> List[Detection]:
     return boxes
 
 
-SCENES: Dict[str, Scene] = {
+SCENES: dict[str, Scene] = {
     "straight": Scene(40, straight),
     "crossing": Scene(40, crossing),
     "short_loss": Scene(32, short_loss),

@@ -1,14 +1,15 @@
-import cv2
-from collections import deque
 import argparse
+import time
+from collections import deque
+from tkinter import *
+
+import cv2
+import numpy as np
+import yaml
+
 from detector import Detector
 from process import *
-from tkinter import *
-import time
-import numpy as np
-from typing import List, Tuple
 from utils import *
-import yaml
 
 
 def process_frame(
@@ -17,9 +18,9 @@ def process_frame(
     frame_count: int,
     max_age: int,
     min_hits: int,
-    tracker_list: List,
+    tracker_list: list,
     track_id_list: deque,
-    colors: List[Tuple[int]],
+    colors: list[tuple[int]],
     num_skip_frame: int,
     iou_thr: float = 0.3,
 ) -> np.ndarray:
@@ -99,7 +100,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     opt = args.infer_cfg
-    with open(opt, "r") as config:
+    with open(opt) as config:
         opt = yaml.safe_load(config)
 
     frame_count = 0

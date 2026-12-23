@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+
 import torch
 from mmdet2trt import mmdet2trt
 

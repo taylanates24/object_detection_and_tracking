@@ -1,19 +1,18 @@
 import numpy as np
 from numpy import dot
-from scipy.linalg import inv, block_diag
-from typing import List
+from scipy.linalg import block_diag, inv
 
 
 class Tracker:
     def __init__(
         self,
         id: int = 0,
-        box: List[int] = [],
+        box: list[int] = [],
         hits: int = 0,
         no_losses: int = 0,
         label: int = None,
         score: float = None,
-        x_state: List = [],
+        x_state: list = [],
         dt: float = 1.0,
         F: np.ndarray = None,
         H: np.ndarray = None,
@@ -94,7 +93,7 @@ class Tracker:
         R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
         self.R = np.diag(R_diag_array)
 
-    def prediction_and_update(self, z: List[int]):
+    def prediction_and_update(self, z: list[int]):
         """Implements prediction and update phases of the Kalman Filter.
 
         Args:

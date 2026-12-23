@@ -4,8 +4,6 @@ Each test is a strict expected failure. The change that fixes a bug removes the
 mark first, so that the test is seen failing before the fix.
 """
 
-from typing import List
-
 import numpy as np
 import pytest
 
@@ -25,12 +23,12 @@ def _car(x: float, y: float = 100.0) -> Detection:
     return Detection(y, x, y + 80, x + 80, 2, 0.9)
 
 
-def _tracks(lines: List[str], frame: int) -> List[List[str]]:
+def _tracks(lines: list[str], frame: int) -> list[list[str]]:
     """Return the fields of every track line of a frame."""
     return [line.split(",") for line in lines if line.startswith(f"T,{frame},")]
 
 
-def _updated(lines: List[str], frame: int) -> List[List[str]]:
+def _updated(lines: list[str], frame: int) -> list[list[str]]:
     """Return the tracks that were created or matched in a frame (no_losses is 0)."""
     return [fields for fields in _tracks(lines, frame) if fields[8] == "0"]
 

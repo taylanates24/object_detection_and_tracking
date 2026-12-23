@@ -1,7 +1,7 @@
 import importlib
 import sys
 import types
-from typing import Callable, Iterator
+from collections.abc import Callable, Iterator
 
 import numpy as np
 import pytest

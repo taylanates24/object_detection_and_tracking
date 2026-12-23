@@ -1,18 +1,20 @@
-import numpy as np
-from tracker import Tracker
-from scipy.optimize import linear_sum_assignment
-from typing import List, Callable, Tuple
 from collections import deque
+from collections.abc import Callable
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from tracker import Tracker
 from utils import calc_iou
 
 
 def process_unmatched_detections(
-    z_box: List[np.ndarray],
+    z_box: list[np.ndarray],
     unmatched_dets: np.ndarray,
-    x_box: List[int],
-    tracker_list: List[Callable],
+    x_box: list[int],
+    tracker_list: list[Callable],
     track_id_list: deque,
-    labels: List[int],
+    labels: list[int],
     scores: np.ndarray,
 ) -> None:
     """Creates new tracker for new detections and updates the trackers.
@@ -54,9 +56,9 @@ def process_unmatched_detections(
 
 def process_matched_detections(
     matched: np.ndarray,
-    z_box: List,
-    x_box: List[List[int]],
-    tracker_list: List[Callable],
+    z_box: list,
+    x_box: list[list[int]],
+    tracker_list: list[Callable],
     labels: np.ndarray,
     scores: np.ndarray,
 ) -> None:
@@ -93,7 +95,7 @@ def process_matched_detections(
 
 
 def process_unmatched_trackers(
-    unmatched_trks: np.ndarray, x_box: List[List[int]], tracker_list: List[Callable]
+    unmatched_trks: np.ndarray, x_box: list[list[int]], tracker_list: list[Callable]
 ) -> None:
     """Checks the unmatched trackers state, predicts new location of objects and deletes the trackers if they exceed max_age.
 
@@ -114,8 +116,8 @@ def process_unmatched_trackers(
 
 
 def assign_detections_to_trackers(
-    trackers: List[Callable], detections: List[np.ndarray], iou_thr: float = 0.3
-) -> Tuple:
+    trackers: list[Callable], detections: list[np.ndarray], iou_thr: float = 0.3
+) -> tuple:
     """Matches the detections and the trackers using the Hungarian algorithm.
 
     Args:

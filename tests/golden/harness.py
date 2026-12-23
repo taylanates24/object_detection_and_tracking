@@ -12,8 +12,8 @@ import importlib
 import sys
 import types
 from collections import deque
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Iterator, List, Sequence
 from unittest import mock
 
 import numpy as np
@@ -30,7 +30,7 @@ class FakeDetector:
 
     def __init__(self) -> None:
         self.detector = types.SimpleNamespace(CLASSES=CLASS_NAMES)
-        self.detections: List[Detection] = []
+        self.detections: list[Detection] = []
 
     def detect_image(self, image: np.ndarray) -> tuple:
         boxes = np.array([d[:4] for d in self.detections], dtype=np.float32).reshape(
@@ -98,8 +98,8 @@ def _draw_line(frame: int, box: list, label: int, score: float) -> str:
 
 
 def record(
-    frames: List[List[Detection]], settings: Settings = DEFAULT_SETTINGS
-) -> List[str]:
+    frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
+) -> list[str]:
     """Feed the frames to `process_frame` and return one line per track and drawing call."""
     inference = _import_inference()
     detector = FakeDetector()
@@ -107,7 +107,7 @@ def record(
     free_ids = deque(range(30))
     colors = [(0, 0, 0)] * len(CLASS_NAMES)
     image = np.zeros((720, 1280, 3), np.uint8)
-    lines: List[str] = []
+    lines: list[str] = []
     for frame, detections in enumerate(frames):
         detector.detections = detections
         with _draw_calls(inference) as drawn:
@@ -136,7 +136,7 @@ def golden_path(name: str) -> Path:
     return DATA_DIR / f"{name}.golden.csv"
 
 
-def read_lines(path: Path) -> List[str]:
+def read_lines(path: Path) -> list[str]:
     return path.read_text().splitlines()
 
 
@@ -145,7 +145,7 @@ def _input_line(frame: int, detection: Detection) -> str:
     return f"{frame},{box},{detection.label},{detection.score:.3f}"
 
 
-def input_lines(scene: Scene) -> List[str]:
+def input_lines(scene: Scene) -> list[str]:
     return [
         _input_line(frame, detection)
         for frame, detections in enumerate(scene.frames())
@@ -160,14 +160,14 @@ def _parse_input_line(line: str) -> tuple:
     )
 
 
-def read_frames(name: str) -> List[List[Detection]]:
+def read_frames(name: str) -> list[list[Detection]]:
     """Read the committed input of a scene, one list of detections per frame."""
-    frames: List[List[Detection]] = [[] for _ in range(SCENES[name].frame_count)]
+    frames: list[list[Detection]] = [[] for _ in range(SCENES[name].frame_count)]
     for line in read_lines(input_path(name)):
         frame, detection = _parse_input_line(line)
         frames[frame].append(detection)
     return frames
 
 
-def record_scene(name: str) -> List[str]:
+def record_scene(name: str) -> list[str]:
     return record(read_frames(name), SCENES[name].settings)

@@ -1,6 +1,8 @@
 import unittest
-import numpy as np
 from collections import deque
+
+import numpy as np
+
 from process import *
 from tracker import Tracker
 

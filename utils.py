@@ -1,6 +1,5 @@
-import numpy as np
-from typing import List, Tuple
 import cv2
+import numpy as np
 
 
 def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
@@ -33,12 +32,12 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
 
 def draw_boxes(
     img: np.ndarray,
-    box: List[int],
+    box: list[int],
     thickness: int,
-    class_names: Tuple[str],
+    class_names: tuple[str],
     label: int,
     score: float,
-    colors: List[Tuple[int]],
+    colors: list[tuple[int]],
     font: int = 1,
 ) -> np.ndarray:
     """Draws bounding boxes on the image.

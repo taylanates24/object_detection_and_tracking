@@ -1,7 +1,6 @@
-from mmdet2trt.apis import create_wrap_detector
-from mmdet.apis import inference_detector
 import numpy as np
-from typing import Tuple, List
+from mmdet.apis import inference_detector
+from mmdet2trt.apis import create_wrap_detector
 
 
 class Detector:
@@ -11,7 +10,7 @@ class Detector:
         model_config_path: str = "/workspaces/detection_and_tracking/yolox_x_8x8_300e_coco.py",
         device: str = "cuda:0",
         score_thr: float = 0.4,
-        class_names: List[str] = None,
+        class_names: list[str] = None,
     ) -> None:
         """The class in whic the object detection phase occurs. The TensorRT module runs in this class.
 
@@ -28,7 +27,7 @@ class Detector:
             self.detector.CLASSES = class_names
         self.score_thr = score_thr
 
-    def detect_image(self, image: np.ndarray) -> Tuple:
+    def detect_image(self, image: np.ndarray) -> tuple:
         """The function which detects the objects in an image.
 
         Args:

@@ -3,15 +3,13 @@
 The second test is a known bug: it expects every object to get an ID.
 """
 
-from typing import List
-
 import pytest
 
 from tests.golden.harness import record
 from tests.golden.scenes import Detection
 
 
-def _separate_objects(count: int) -> List[Detection]:
+def _separate_objects(count: int) -> list[Detection]:
     return [
         Detection(10.0, 40.0 * i, 40.0, 40.0 * i + 30.0, 2, 0.9) for i in range(count)
     ]
