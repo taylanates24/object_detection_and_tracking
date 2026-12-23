@@ -87,14 +87,7 @@ def test_degenerate_box_does_not_cost_the_others_their_id() -> None:
     assert ids == ["0", "0", "0"]
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        pytest.param(NAN, marks=_known_bug("a NaN box stops the tracker", ValueError)),
-        pytest.param(INF, marks=_known_bug("an infinite box becomes a track")),
-    ],
-    ids=["nan", "inf"],
-)
+@pytest.mark.parametrize("value", [NAN, INF], ids=["nan", "inf"])
 def test_box_that_is_not_finite_is_skipped(value: float) -> None:
     broken = Detection(400.0, 400.0, 480.0, value, 2, 0.9)
     lines = record([[_car(100), broken], [_car(102), broken], [_car(104)]])

@@ -7,6 +7,28 @@ from tracker import Tracker
 from utils import calc_iou
 
 
+def drop_boxes_that_are_not_finite(
+    z_box: list[np.ndarray], labels: np.ndarray, scores: np.ndarray
+) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+    """Drop the detections with a NaN or infinite coordinate.
+
+    The tracker cannot use such a box. The rest of the frame is processed as
+    usual. Dropped boxes are not counted or logged, so a detector that keeps
+    producing them is not noticed here.
+
+    Args:
+        z_box (list[np.ndarray]): Detection bounding boxes.
+        labels (np.ndarray): The class of each detection.
+        scores (np.ndarray): The confidence score of each detection.
+
+    Returns:
+        tuple[list[np.ndarray], np.ndarray, np.ndarray]: The three inputs without
+            the dropped detections.
+    """
+    keep = [i for i, box in enumerate(z_box) if np.isfinite(box).all()]
+    return [z_box[i] for i in keep], labels[keep], scores[keep]
+
+
 def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     z_box: list[np.ndarray],
     unmatched_dets: np.ndarray,
