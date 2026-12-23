@@ -1,8 +1,6 @@
 import unittest
 import numpy as np
 from collections import deque
-import sys
-sys.path.append('/workspaces/detection_and_tracking')
 from process import *
 from tracker import Tracker
 

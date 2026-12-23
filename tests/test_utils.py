@@ -1,7 +1,5 @@
 import unittest
 import numpy as np
-import sys
-sys.path.append('/workspaces/detection_and_tracking')
 from utils import calc_iou
 
 class TestCalcIOU(unittest.TestCase):

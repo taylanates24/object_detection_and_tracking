@@ -1,0 +1,11 @@
+# Python 3.8. The environment of v0-legacy; the golden files were recorded in it.
+numpy==1.23.5
+scipy==1.9.3
+scikit-learn==0.22.2.post1
+joblib==1.4.2
+opencv-python-headless==4.6.0.66
+PyYAML==6.0.3
+
+# Test tools
+pytest==8.3.5
+coverage==7.6.1
