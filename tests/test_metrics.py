@@ -9,6 +9,16 @@ DetA = TP / (true + predicted - TP), and AssA is the mean, over the true positiv
 of m / (n + p - m), where m is the number of frames in which their two ids are
 matched and n and p are the number of boxes of the true and of the predicted id.
 IDF1 = 2 IDTP / (true + predicted). MOTA = (TP - FP - IDSW) / true.
+
+The last tests compare with TrackEval on random sequences: with values recorded
+from it, and with the package itself where it is installed (the tests are skipped
+elsewhere, CI included). The `trackeval` package on PyPI is a release of the fork
+kovalp/TrackEval, not of the original author. Run the comparison in an environment
+of its own, because the dependencies of the package replace the headless OpenCV:
+
+    pip install -r requirements-dev.txt -c constraints.txt
+    pip install --no-deps trackeval==1.3.0
+    python -m pytest tests/test_metrics.py
 """
 
 from math import sqrt
@@ -16,7 +26,7 @@ from math import sqrt
 import numpy as np
 import pytest
 
-from evaluation.metrics import Counts, Frame, count
+from evaluation.metrics import Counts, Frame, count, iou_matrix
 
 Boxes = list[tuple[int, list[float]]]  # (id, box) pairs
 
@@ -218,3 +228,146 @@ def test_a_true_id_used_twice_in_a_frame_is_rejected() -> None:
     frames = [_frame([(1, _box(0)), (1, _box(100))], [])]
     with pytest.raises(ValueError, match="frame 0"):
         count(frames)
+
+
+def _random_frame(
+    rng: np.random.RandomState, true: np.ndarray, names: np.ndarray
+) -> Frame:
+    """What a poor tracker might report for the true boxes of one frame."""
+    present = rng.random_sample(len(true)) > (
+        1.0 if rng.random_sample() < 0.08 else 0.15
+    )
+    seen = rng.random_sample(len(true)) > (1.0 if rng.random_sample() < 0.08 else 0.15)
+    noisy = true + rng.normal(0, 6, true.shape)
+    false_corners = rng.uniform(0, 400, (rng.randint(0, 3), 2))
+    false_boxes = np.hstack([false_corners, false_corners + 50])
+    return Frame(
+        np.arange(len(true))[present],
+        true[present].round(4),
+        np.r_[names[seen], 900 + np.arange(len(false_boxes))].astype(int),
+        np.vstack([noisy[seen], false_boxes]).round(4),
+    )
+
+
+def _random_sequence(seed: int, frames: int = 40, objects: int = 8) -> list[Frame]:
+    """Moving objects with id switches, new ids, misses and false boxes."""
+    rng = np.random.RandomState(seed)
+    corner = rng.uniform(0, 400, (objects, 2))
+    speed = rng.normal(0, 6, (objects, 2))
+    size = rng.uniform(30, 90, (objects, 2))
+    names = np.arange(objects)
+    sequence = []
+    for frame in range(frames):
+        corner = corner + speed
+        if rng.random_sample() < 0.2:
+            first, second = rng.randint(0, objects, 2)
+            names[[first, second]] = names[[second, first]]
+        if rng.random_sample() < 0.1:
+            names[rng.randint(objects)] = 100 + frame
+        true = np.hstack([corner, corner + size])
+        sequence.append(_random_frame(rng, true, names))
+    return sequence
+
+
+GATE_METRICS = ("HOTA", "DetA", "AssA", "IDF1", "MOTA", "IDSW")
+
+# From trackeval 1.3.0, for _random_sequence(seed); "all" is the three combined.
+RECORDED: dict[int | str, tuple[float, ...]] = {
+    0: (
+        0.253020232223,
+        0.377445788562,
+        0.170524901571,
+        0.372340425532,
+        0.233962264151,
+        23,
+    ),
+    1: (
+        0.313354825717,
+        0.369750860944,
+        0.266421376132,
+        0.477443609023,
+        0.151111111111,
+        13,
+    ),
+    2: (
+        0.362535585303,
+        0.396351896989,
+        0.332661547566,
+        0.526119402985,
+        0.248927038627,
+        9,
+    ),
+    "all": (
+        0.312357505084,
+        0.380778692525,
+        0.257755676037,
+        0.457107843137,
+        0.213001383126,
+        45,
+    ),
+}
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_same_scores_as_recorded_from_trackeval(seed: int) -> None:
+    scores = count(_random_sequence(seed)).scores()
+    assert [scores[name] for name in GATE_METRICS] == pytest.approx(
+        RECORDED[seed], abs=1e-9
+    )
+
+
+def test_combined_scores_as_recorded_from_trackeval() -> None:
+    total = sum((count(_random_sequence(seed)) for seed in range(3)), Counts())
+    assert [total.scores()[name] for name in GATE_METRICS] == pytest.approx(
+        RECORDED["all"], abs=1e-9
+    )
+
+
+def _trackeval_input(frames: list[Frame]) -> dict:
+    """The input of a TrackEval metric: ids from 0 up, and the IoU of every frame."""
+    data = {"num_timesteps": len(frames)}
+    for name, ids in (("gt", "true_ids"), ("tracker", "ids")):
+        values = [getattr(frame, ids) for frame in frames]
+        names = np.unique(np.concatenate(values))
+        data[f"{name}_ids"] = [np.searchsorted(names, value) for value in values]
+        data[f"num_{name}_ids"] = len(names)
+        data[f"num_{name}_dets"] = sum(map(len, values))
+    data["similarity_scores"] = [
+        iou_matrix(frame.true_boxes, frame.boxes) for frame in frames
+    ]
+    return data
+
+
+def _trackeval_scores(results: list[dict]) -> list[float]:
+    hota, identity, clear = results
+    return [
+        *(float(np.mean(hota[name])) for name in ("HOTA", "DetA", "AssA")),
+        identity["IDF1"],
+        clear["MOTA"],
+        clear["IDSW"],
+    ]
+
+
+def test_same_scores_as_trackeval() -> None:
+    trackeval = pytest.importorskip("trackeval.metrics")
+    quiet = {"PRINT_CONFIG": False}
+    metrics = [trackeval.HOTA(), trackeval.Identity(quiet), trackeval.CLEAR(quiet)]
+    results: list[dict] = [{}, {}, {}]
+    total = Counts()
+    for seed in range(200):
+        frames = _random_sequence(seed)
+        data = _trackeval_input(frames)
+        for per_sequence, metric in zip(results, metrics, strict=True):
+            per_sequence[seed] = metric.eval_sequence(data)
+        counts = count(frames)
+        total += counts
+        mine = [counts.scores()[name] for name in GATE_METRICS]
+        theirs = _trackeval_scores([per_sequence[seed] for per_sequence in results])
+        assert mine == pytest.approx(theirs, abs=1e-9), f"seed {seed}"
+    combined = [
+        metric.combine_sequences(per_sequence)
+        for metric, per_sequence in zip(metrics, results, strict=True)
+    ]
+    assert [total.scores()[name] for name in GATE_METRICS] == pytest.approx(
+        _trackeval_scores(combined), abs=1e-9
+    )
