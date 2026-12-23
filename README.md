@@ -157,6 +157,8 @@ CI runs the tracker on small synthetic scenes and compares HOTA, IDF1 and MOTA w
 - A test fails if a score is not the recorded one, higher or lower. `python -m evaluation.update` records the new values and prints them next to the old ones.
 - A pull request that records a lower score, in any scene, in the total or in the mean, needs a line `Accuracy drop: <reason>` in its description.
 
+A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/19) shows the gate stopping a change that lowers the accuracy: the first run fails the accuracy test; the second one, with the new values recorded, fails because no reason is given.
+
 The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
 ## Credits
