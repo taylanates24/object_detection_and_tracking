@@ -1,3 +1,7 @@
+# Copied from mmdetection v2.28.1 (configs/_base_/default_runtime.py);
+# only this header is added.
+# Copyright 2018-2023 OpenMMLab. Apache License 2.0, see configs/LICENSE.
+
 checkpoint_config = dict(interval=1)
 # yapf:disable
 log_config = dict(
