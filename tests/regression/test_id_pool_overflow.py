@@ -1,9 +1,4 @@
-"""The ID pool holds 30 ids, so more than 30 new objects in one frame crash the tracker.
-
-The second test is a known bug: it expects every object to get an ID.
-"""
-
-import pytest
+"""Every new object gets its own id, also when more than 30 appear together."""
 
 from tests.golden.harness import record
 from tests.golden.scenes import Detection
@@ -21,7 +16,6 @@ def test_thirty_new_objects_all_get_ids() -> None:
     assert sorted(ids) == list(range(30))
 
 
-@pytest.mark.xfail(strict=True, raises=IndexError, reason="the pool holds only 30 ids")
 def test_thirty_one_new_objects_all_get_ids() -> None:
     lines = record([_separate_objects(31)])
     ids = [int(line.split(",")[2]) for line in lines if line.startswith("T,")]

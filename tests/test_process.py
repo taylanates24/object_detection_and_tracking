@@ -1,5 +1,5 @@
+import itertools
 import unittest
-from collections import deque
 
 import numpy as np
 
@@ -18,7 +18,7 @@ class TestProcessUnmatchedDetections(unittest.TestCase):
         self.unmatched_dets = np.array([0, 1])
         self.x_box = []
         self.tracker_list = []
-        self.track_id_list = deque([0, 1, 2])
+        self.track_ids = itertools.count()
         self.labels = [1, 2]
         self.scores = np.array([0.6, 0.8])
 
@@ -28,14 +28,14 @@ class TestProcessUnmatchedDetections(unittest.TestCase):
             self.unmatched_dets,
             self.x_box,
             self.tracker_list,
-            self.track_id_list,
+            self.track_ids,
             self.labels,
             self.scores,
         )
 
         self.assertEqual(len(self.x_box), 2)
         self.assertEqual(len(self.tracker_list), 2)
-        self.assertEqual(len(self.track_id_list), 1)
+        self.assertEqual(next(self.track_ids), 2)  # two ids were taken
 
         self.assertEqual(self.tracker_list[0].id, 0)
         self.assertEqual(self.tracker_list[1].id, 1)
@@ -51,7 +51,7 @@ class TestProcessUnmatchedDetections(unittest.TestCase):
 class TestProcessMatchedDetections(unittest.TestCase):
     def test_process_matched_detections(self):
 
-        track_id_list = deque([0, 1, 2])
+        track_ids = itertools.count()
         z_box = [[0, 1, 2, 3], [10, 11, 12, 13]]
         x_box = [[0, 1, 2, 3], [10, 11, 12, 13]]
         unmatched_dets = [0, 1]
@@ -65,7 +65,7 @@ class TestProcessMatchedDetections(unittest.TestCase):
                 unmatched_dets,
                 x_box,
                 tracker_list,
-                track_id_list,
+                track_ids,
                 labels,
                 scores,
             )

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
+import itertools
 import json
 import sys
 import types
@@ -23,7 +25,14 @@ from unittest import mock
 
 import numpy as np
 
-ID_POOL = 30  # `inference.py` hands out ids from a pool of this size
+ID_POOL = 30  # `v0-legacy` hands out ids from a pool of this size
+
+
+def id_source(inference: types.ModuleType) -> object:
+    """Return what `process_frame` takes the ids of new tracks from."""
+    if "track_id_list" in inspect.signature(inference.process_frame).parameters:
+        return deque(range(ID_POOL))
+    return itertools.count()
 
 
 class Feed:
@@ -46,7 +55,7 @@ class Session:
         self.settings = settings
         self.feed = Feed()
         self.tracks: list = []
-        self.free_ids = deque(range(ID_POOL))
+        self.track_ids = id_source(inference)
 
     def step(self, number: int, detections: tuple) -> tuple[np.ndarray, np.ndarray]:
         """Process one frame and return the ids and the boxes that were drawn."""
@@ -65,7 +74,7 @@ class Session:
                 self.settings["max_age"],
                 self.settings["min_hits"],
                 self.tracks,
-                self.free_ids,
+                self.track_ids,
                 [],
                 self.settings["skip_frame"],
                 self.settings["iou_thr"],

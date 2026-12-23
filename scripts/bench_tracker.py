@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import inspect
+import itertools
 import json
 import os
 import platform
@@ -205,11 +207,18 @@ def keep_image(img: np.ndarray, *args: Any, **kwargs: Any) -> np.ndarray:
     return img
 
 
+def id_argument(inference: types.ModuleType) -> dict[str, Any]:
+    """Return the id argument of `process_frame`: `v0-legacy` uses a pool."""
+    if "track_id_list" in inspect.signature(inference.process_frame).parameters:
+        return {"track_id_list": deque(range(ID_POOL))}
+    return {"track_ids": itertools.count()}
+
+
 def replay(inference: types.ModuleType, frames: list[tuple], cfg: dict) -> dict:
     """Run `process_frame` over all frames and time each call."""
     detector = ReplayDetector(frames)
     tracks: list = []
-    ids = deque(range(ID_POOL))
+    ids = id_argument(inference)
     blank = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
     durations = []
     for index in range(len(frames)):
@@ -223,10 +232,10 @@ def replay(inference: types.ModuleType, frames: list[tuple], cfg: dict) -> dict:
             max_age=cfg["max_age"],
             min_hits=cfg["min_hits"],
             tracker_list=tracks,
-            track_id_list=ids,
             colors=COLORS,
             num_skip_frame=cfg["skip_frame"],
             iou_thr=cfg["iou_thr"],
+            **ids,
         )
         durations.append(time.perf_counter_ns() - start)
     alive = sum(t.no_losses <= cfg["max_age"] for t in tracks)

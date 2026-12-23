@@ -39,7 +39,6 @@ def test_dead_track_is_removed() -> None:
     assert _tracks(lines, 6) == []
 
 
-@_known_bug("dead tracks return their id on every frame, so ids repeat")
 def test_live_tracks_have_distinct_ids() -> None:
     newcomers = [_car(100 + 150 * i, 400) for i in range(5)]
     lines = record([[_car(100)]] + [[]] * 89 + [newcomers])

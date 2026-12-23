@@ -9,9 +9,9 @@ The records are CSV lines without a header:
 
 import contextlib
 import importlib
+import itertools
 import sys
 import types
-from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from unittest import mock
@@ -105,7 +105,7 @@ def record(
     inference = import_inference()
     detector = FakeDetector()
     tracks: list = []
-    free_ids = deque(range(30))
+    track_ids = itertools.count()
     colors = [(0, 0, 0)] * len(CLASS_NAMES)
     image = np.zeros((720, 1280, 3), np.uint8)
     lines: list[str] = []
@@ -119,7 +119,7 @@ def record(
                 settings.max_age,
                 settings.min_hits,
                 tracks,
-                free_ids,
+                track_ids,
                 colors,
                 settings.skip_frame,
                 settings.iou_thr,
