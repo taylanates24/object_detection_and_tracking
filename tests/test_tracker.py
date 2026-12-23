@@ -1,7 +1,5 @@
 import numpy as np
 import unittest
-import sys
-sys.path.append('/workspaces/detection_and_tracking')
 
 from tracker import Tracker
 
