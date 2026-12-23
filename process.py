@@ -1,5 +1,4 @@
 from collections import deque
-from collections.abc import Callable
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -11,21 +10,21 @@ from utils import calc_iou
 def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     z_box: list[np.ndarray],
     unmatched_dets: np.ndarray,
-    x_box: list[int],
-    tracker_list: list[Callable],
-    track_id_list: deque,
+    x_box: list[list[int]],
+    tracker_list: list[Tracker],
+    track_id_list: deque[int],
     labels: list[int],
     scores: np.ndarray,
 ) -> None:
     """Creates new tracker for new detections and updates the trackers.
 
     Args:
-        z_box (List[np.ndarray]): Detection bounding boxes.
+        z_box (list[np.ndarray]): Detection bounding boxes.
         unmatched_dets (np.ndarray): The array of unmatched (new) detections.
-        x_box (List[int]): The bounding boxes coming from trackers.
-        tracker_list (List[Callable]): The list of tracker objects.
-        track_id_list (deque): The list of tracker IDs.
-        labels (List[int]): The labels of detected object in the image.
+        x_box (list[list[int]]): The bounding boxes coming from trackers.
+        tracker_list (list[Tracker]): The list of tracker objects.
+        track_id_list (deque[int]): The list of tracker IDs.
+        labels (list[int]): The labels of detected object in the image.
         scores (np.ndarray): The confidence scores of detected object in the image.
     """
 
@@ -43,8 +42,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
         tmp_trk.x_state = x
         tmp_trk.predict_only()
 
-        x_state = tmp_trk.x_state
-        x_state = x_state.T[0].tolist()
+        x_state = tmp_trk.x_state.T[0].tolist()
         x_state = [x_state[0], x_state[2], x_state[4], x_state[6]]
         tmp_trk.box = x_state
         tmp_trk.id = track_id_list.popleft()  # assign an ID for the tracker
@@ -56,9 +54,9 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
 
 def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     matched: np.ndarray,
-    z_box: list,
+    z_box: list[np.ndarray],
     x_box: list[list[int]],
-    tracker_list: list[Callable],
+    tracker_list: list[Tracker],
     labels: np.ndarray,
     scores: np.ndarray,
 ) -> None:
@@ -68,9 +66,9 @@ def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker i
 
     Args:
         matched (np.ndarray): The array of matched trackers and detections.
-        z_box (List): Detection bounding boxes.
-        x_box (List[List[int]]): Tracker bounding boxes
-        tracker_list (List[Callable]): The list of tracker objects.
+        z_box (list[np.ndarray]): Detection bounding boxes.
+        x_box (list[list[int]]): Tracker bounding boxes
+        tracker_list (list[Tracker]): The list of tracker objects.
         labels (np.ndarray): The labels of detected object in the image.
         scores (np.ndarray): The confidence scores of detected object in the image.
     """
@@ -97,41 +95,40 @@ def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker i
 
 
 def process_unmatched_trackers(
-    unmatched_trks: np.ndarray, x_box: list[list[int]], tracker_list: list[Callable]
+    unmatched_trks: np.ndarray, x_box: list[list[int]], tracker_list: list[Tracker]
 ) -> None:
     """Checks the unmatched trackers state and predicts new location of objects.
 
     Args:
-        unmatched_trks (np.ndarray): _description_
-        x_box (List[List[int]]): _description_
-        tracker_list (List[Callable]): _description_
+        unmatched_trks (np.ndarray): Indices of the trackers without a detection.
+        x_box (list[list[int]]): Tracker bounding boxes, updated in place.
+        tracker_list (list[Tracker]): The list of tracker objects.
     """
     for trk_idx in unmatched_trks:
         tmp_trk = tracker_list[trk_idx]
         tmp_trk.no_losses += 1
         tmp_trk.predict_only()
-        x_state = tmp_trk.x_state
-        x_state = x_state.T[0]
+        x_state = tmp_trk.x_state.T[0]
         x_state = [x_state[0], x_state[2], x_state[4], x_state[6]]
         tmp_trk.box = x_state
         x_box[trk_idx] = x_state
 
 
 def assign_detections_to_trackers(
-    trackers: list[Callable], detections: list[np.ndarray], iou_thr: float = 0.3
-) -> tuple:
+    trackers: list[list[int]], detections: list[np.ndarray], iou_thr: float = 0.3
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Matches the detections and the trackers using the Hungarian algorithm.
 
     Args:
-        trackers (List[Callable]): List of tracker objects.
-        detections (List[np.ndarray]): The bounding boxes of detected objects in
+        trackers (list[list[int]]): Bounding boxes of the trackers.
+        detections (list[np.ndarray]): The bounding boxes of detected objects in
             the frame.
         iou_thr (float, optional): The IOU threshold. This is used to match
             two objects in consecutive frames. Defaults to 0.3.
 
     Returns:
-        Tuple: The list of matched detection and trackers, unmatched detections
-            and unmathced trackers.
+        tuple[np.ndarray, np.ndarray, np.ndarray]: Matched (tracker, detection)
+            pairs, unmatched detections and unmatched trackers.
     """
     IOU_mat = np.zeros((len(trackers), len(detections)), dtype=np.float32)
 
@@ -150,19 +147,15 @@ def assign_detections_to_trackers(
         if d not in matched_idx[:, 1]:
             unmatched_detections.append(d)
 
-    matches = []
+    pairs = []
 
     for m in matched_idx:
         if IOU_mat[m[0], m[1]] < iou_thr:
             unmatched_trackers.append(m[0])
             unmatched_detections.append(m[1])
         else:
-            matches.append(m.reshape(1, 2))
+            pairs.append(m.reshape(1, 2))
 
-    if len(matches) == 0:
-        matches = np.empty((0, 2), dtype=int)
-
-    else:
-        matches = np.concatenate(matches, axis=0)
+    matches = np.concatenate(pairs, axis=0) if pairs else np.empty((0, 2), dtype=int)
 
     return matches, np.array(sorted(unmatched_detections)), np.array(unmatched_trackers)

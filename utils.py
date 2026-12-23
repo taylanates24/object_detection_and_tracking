@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 
 
-def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
+def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> np.ndarray:
     """Calculate the intersection over union of two bounding box arrays, vectorized.
 
     Args:
@@ -10,7 +10,7 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
         bboxes2 (np.ndarray): The second array of bounding boxes.
 
     Returns:
-        float: The intersection over union.
+        np.ndarray: The intersection over union of every pair.
     """
     x11, y11, x12, y12 = np.split(bboxes1, 4, axis=1)
     x21, y21, x22, y22 = np.split(bboxes2, 4, axis=1)
@@ -25,7 +25,7 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
     if not (boxAArea + np.transpose(boxBArea) - interArea).all():
         return np.zeros((len(bboxes1), len(bboxes2)), dtype=np.float32)
 
-    iou = interArea / (boxAArea + np.transpose(boxBArea) - interArea)
+    iou: np.ndarray = interArea / (boxAArea + np.transpose(boxBArea) - interArea)
 
     return iou
 
@@ -34,22 +34,22 @@ def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
     img: np.ndarray,
     box: list[int],
     thickness: int,
-    class_names: tuple[str],
+    class_names: tuple[str, ...],
     label: int,
     score: float,
-    colors: list[tuple[int]],
+    colors: list[tuple[int, ...]],
     font: int = 1,
 ) -> np.ndarray:
     """Draws bounding boxes on the image.
 
     Args:
         img (np.ndarray): The image.
-        box (List[int]): The bounding box of a detected object in the image.
+        box (list[int]): The bounding box of a detected object in the image.
         thickness (int): Thickness of the bounding box rectangle.
         class_names (Tuple[str]): Class names of the dataset.
         label (int): The label of the detected object.
         score (float): The confidence score of the detected object.
-        colors (List[Tuple[int]]): Colors of each class in the dataset.
+        colors (list[tuple[int, ...]]): Colors of each class in the dataset.
         font (int, optional): Font of class names which will print on the
             image. Defaults to 1.
 
