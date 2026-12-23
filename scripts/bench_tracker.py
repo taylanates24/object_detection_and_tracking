@@ -26,6 +26,7 @@ import sys
 import time
 import types
 from collections import deque
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -296,18 +297,22 @@ def summarize(runs: list[dict]) -> dict:
     return summary
 
 
+def package_version(distribution: str) -> str | None:
+    """Return the installed version of a distribution, or None if it is missing."""
+    try:
+        return metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        return None
+
+
 def environment(args: argparse.Namespace) -> dict:
     """Describe what the numbers were measured with."""
-    import cv2
-    import scipy
-    import sklearn
-
     return {
         "python": platform.python_version(),
-        "numpy": np.__version__,
-        "scipy": scipy.__version__,
-        "sklearn": sklearn.__version__,
-        "opencv": cv2.__version__,
+        "numpy": package_version("numpy"),
+        "scipy": package_version("scipy"),
+        "sklearn": package_version("scikit-learn"),
+        "opencv": package_version("opencv-python-headless"),
         "cpu": args.cpu,
         "frames": args.frames,
         "repeats": args.repeats,

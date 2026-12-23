@@ -47,7 +47,7 @@ class TestTracker(unittest.TestCase):
         
         z = [10, 20, 30, 40]
         z = np.expand_dims(z, axis=0).T
-        x = np.array([[z[0], 0, z[1], 0, z[2], 0, z[3], 0]], dtype=object).T
+        x = np.array([z[0, 0], 0, z[1, 0], 0, z[2, 0], 0, z[3, 0], 0], dtype=float).reshape(-1, 1)
         
         self.tracker.x_state = x
         self.tracker.predict_only()

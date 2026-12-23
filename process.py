@@ -1,6 +1,6 @@
 import numpy as np
 from tracker import Tracker
-from sklearn.utils.linear_assignment_ import linear_assignment
+from scipy.optimize import linear_sum_assignment
 from typing import List, Callable, Tuple
 from collections import deque
 from utils import calc_iou
@@ -29,7 +29,7 @@ def process_unmatched_detections(z_box: List[np.ndarray], unmatched_dets: np.nda
         z = np.expand_dims(z, axis=0).T
         tmp_trk = Tracker() 
         
-        x = np.array([[z[0], 0, z[1], 0, z[2], 0, z[3], 0]], dtype=object).T
+        x = np.array([z[0, 0], 0, z[1, 0], 0, z[2, 0], 0, z[3, 0], 0], dtype=float).reshape(-1, 1)
         tmp_trk.x_state = x
         tmp_trk.predict_only()
         
@@ -115,7 +115,7 @@ def assign_detections_to_trackers(trackers: List[Callable], detections: List[np.
     if len(trackers) and len(detections):
         IOU_mat = calc_iou(np.array(trackers), np.array(detections))
     
-    matched_idx = linear_assignment(-IOU_mat)        
+    matched_idx = np.stack(linear_sum_assignment(-IOU_mat), axis=1)        
 
     unmatched_trackers, unmatched_detections = [], []
     
