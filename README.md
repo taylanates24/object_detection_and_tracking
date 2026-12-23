@@ -123,7 +123,7 @@ In this flowchart:
 
 `max_age` is the number of consecutive frames that a tracked object cannot be detected. That means the object may go out of frame. After `max_age`, the tracker is deleted.
 
-You can also skip the detection part with `skip_frame`. This is the number of frames that passes to tracker without detection in order to decrease inference time.
+You can also skip the detection part with `skip_frame`. This is the number of frames that passes to tracker without detection in order to decrease inference time. Skipped frames count towards `max_age`, so `skip_frame` must not be larger than `max_age`; `inference.py` stops with a message if it is.
 
 If you want a more detailed explanation of Kalman Filter, TensorRT, SORT algorithm, Hungarian algorithm and how to fine-tune an mmdetection model on BDD100K dataset, you can read my blog posts on Medium. You can find example codes and reading lists as well.
 

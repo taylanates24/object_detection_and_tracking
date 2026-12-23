@@ -33,7 +33,6 @@ def _updated(lines: list[str], frame: int) -> list[list[str]]:
     return [fields for fields in _tracks(lines, frame) if fields[8] == "0"]
 
 
-@_known_bug("dead tracks are never removed from the list")
 def test_dead_track_is_removed() -> None:
     lines = record([[_car(100)]] + [[]] * 6)
     assert _tracks(lines, 6) == []
@@ -47,7 +46,6 @@ def test_live_tracks_have_distinct_ids() -> None:
     assert len(set(ids)) == 5
 
 
-@_known_bug("max_age does not limit which tracks can be matched")
 def test_track_older_than_max_age_is_not_revived() -> None:
     lines = record([[_car(100)]] + [[]] * 20 + [[_car(100)]])
     hits = [fields[7] for fields in _updated(lines, 21)]

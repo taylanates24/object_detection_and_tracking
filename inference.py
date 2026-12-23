@@ -91,9 +91,29 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
                 img, x_cv2, 2, detector.detector.CLASSES, label, score, colors
             )
 
-    tracker_list = [x for x in tracker_list if x.no_losses <= max_age]
+    # in place: the caller keeps this list between frames
+    tracker_list[:] = [x for x in tracker_list if x.no_losses <= max_age]
 
     return img
+
+
+def check_tracker_settings(path: str, max_age: int, skip_frame: int) -> None:
+    """Stop if no track could live until the next detection.
+
+    `skip_frame` frames pass without a detection, and a track is deleted once it
+    has gone more than `max_age` frames without one.
+
+    Args:
+        path (str): The config file, for the message.
+        max_age (int): The `max_age` of the tracker.
+        skip_frame (int): The `skip_frame` of the tracker.
+    """
+    if skip_frame > max_age:
+        raise SystemExit(
+            f"{path}: skip_frame is {skip_frame} and max_age is {max_age}, so every "
+            "track would be deleted before the next detection. Set max_age to at "
+            "least skip_frame, or lower skip_frame."
+        )
 
 
 if __name__ == "__main__":
@@ -107,6 +127,10 @@ if __name__ == "__main__":
     opt = args.infer_cfg
     with open(opt) as config:
         opt = yaml.safe_load(config)
+
+    check_tracker_settings(
+        args.infer_cfg, opt["tracker"]["max_age"], opt["tracker"]["skip_frame"]
+    )
 
     frame_count = 0
     tracker_list = []
