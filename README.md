@@ -9,7 +9,7 @@ In this repository, a COCO pre-trained YOLOX-x model is finetuned on BDD100K dat
 
 [Real-Time Object Detection And Tracking With TensorRT, Kalman Filter, and SORT Algorithm: Part 1 Training the Model](https://medium.com/@taylan.ates417311/real-time-object-detection-and-tracking-with-tensorrt-kalman-filter-and-sort-algorithm-part-1-a353143187aa)
 
-The resulting video:
+The resulting video, made with the first version:
 
 [![Tokyo](https://img.youtube.com/vi/_3Grxz8vKVs/0.jpg)](https://www.youtube.com/watch?v=_3Grxz8vKVs)
 
@@ -34,6 +34,9 @@ object_detection_and_tracking/
 │   └── baseline.md
 ├── evaluation/
 │   ├── baseline.json
+│   ├── bdd100k.py
+│   ├── bdd100k_eval.py
+│   ├── bootstrap.py
 │   ├── drops.py
 │   ├── metrics.py
 │   ├── replay.py
@@ -46,18 +49,20 @@ object_detection_and_tracking/
 │   ├── golden/
 │   ├── regression/
 │   └── test_*.py
+├── tracking/
+│   ├── kalman.py
+│   ├── matching.py
+│   └── tracker.py
 ├── LICENSE
 ├── constraints.txt
 ├── convert_tensorrt.py
 ├── detector.py
 ├── inference.py
 ├── inference.yaml
-├── process.py
 ├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── requirements-legacy.txt
-├── tracker.py
 └── utils.py
 ```
 
@@ -109,23 +114,70 @@ python3 inference.py --infer_cfg inference.yaml
 
 The papers and repositories behind this code are listed under [Credits](#credits).
 
-The overall algorithm is as follows:
+The detector is a TensorRT module of YOLOX-x. For every frame, `tracking.Tracker`:
 
-![overall algorithm](pics/SORT.jpg)
+1. predicts where every track is now, with a constant velocity Kalman filter;
+2. matches the detections with the predicted boxes by intersection over union (IoU), with the Hungarian algorithm; a pair below `iou_threshold` is not a match;
+3. corrects the matched tracks;
+4. removes the tracks that have had no detection for more than `max_age` seconds;
+5. starts a track for every detection that is left.
 
-In this flowchart:
-    
-`Association` is the Hungarian algorithm which matches detectors and trackers using an intersection over union (IOU) matrix.
+The settings are in the `tracker` section of `inference.yaml`:
 
-`Detection` is a TensorRT module of YOLOX-x model.
+| Key | Default | Meaning |
+|---|---|---|
+| `iou_threshold` | 0.2 | least overlap of a detection with the predicted box of its track |
+| `min_hits` | 2 | detections a track needs before it is drawn, the first one included |
+| `max_age` | 1.0 | seconds without a detection until a track is removed |
+| `keep_lost` | 0.1 | seconds for which the box of a track that was not detected is still drawn |
+| `skip_frame` | 0 | frames without detection after each one with it, to save time |
 
-`min_hits` is how many times a track has to be matched with a detection before its box is drawn. A track is created for every unmatched detection at once; the frame that creates it does not count, and the matches do not have to be in consecutive frames. The aim is to hide false positives. It can be changed in `inference.yaml`.
+The frame rate is read from the video, and a video without one is refused. Times are counted in whole frames; a time that ends half way between two frames counts the shorter way, so at 5 frames per second the default `keep_lost` of 0.1 seconds draws no lost box. A config file of the first version is refused with a message, because the same names count in other units.
 
-`max_age` is the number of consecutive frames that a tracked object cannot be detected. That means the object may go out of frame. After `max_age`, the tracker is deleted.
+The tracker can be used on its own. Boxes are `y1, x1, y2, x2`:
 
-You can also skip the detection part with `skip_frame`. This is the number of frames that passes to tracker without detection in order to decrease inference time. Skipped frames count towards `max_age`, so `skip_frame` must not be larger than `max_age`; `inference.py` stops with a message if it is.
+```python
+from tracking import Detections, Tracker
 
-If you want a more detailed explanation of Kalman Filter, TensorRT, SORT algorithm, Hungarian algorithm and how to fine-tune an mmdetection model on BDD100K dataset, you can read my blog posts on Medium. You can find example codes and reading lists as well.
+tracker = Tracker()
+tracks = tracker.update(Detections(boxes, scores, labels), dt=1 / fps)
+shown = tracks.visible(keep_lost=0.1)  # shown.ids, shown.boxes, shown.labels
+```
+
+`None` in place of the detections means that the detector did not run on the frame.
+
+### Design
+
+The tracker was designed and written for this project. "First version" is the code at the [`v0-legacy`](https://github.com/taylanates24/object_detection_and_tracking/tree/v0-legacy) tag.
+
+| Choice | Papers | First version | This version | Why |
+|---|---|---|---|---|
+| State | SORT: centre, area, aspect ratio and three velocities. BoT-SORT: centre, width, height and their velocities | the four box edges and their velocities | centre, height, width and their velocities | follows BoT-SORT; height and width can be kept at 1 pixel or more. On its own the new state changes nothing: with the same constant noise on every part, a filter on the edges gives the same boxes |
+| Time | per frame | per frame | seconds | `max_age` and `keep_lost` are durations, whatever the frame rate |
+| Noise | BoT-SORT: relative to the box width and height | constant, in pixels | constant: three settings, as multiples of the measurement noise | noise that follows the box size, as in BoT-SORT, was tried and not taken: it made no difference to the total scores on the synthetic scenes. Only these three ratios change a box. They were chosen on labelled paths of road users |
+| Matching | SORT: Hungarian algorithm on IoU with the predicted boxes, minimum overlap | IoU with the box of the last frame, pixels counted inclusively, threshold 0.3 | IoU with the predicted box, continuous coordinates, threshold 0.2 | a fast object, or a low frame rate, moves a box far from where it was |
+| Confirming | SORT: a probation period | one match after the first detection | two detections | the same behaviour, counted more plainly |
+| Removing | SORT: after T_Lost frames without a detection (1 in its experiments) | after more than 3 frames, though a bug kept dead tracks | after 1 second, only when the detector ran | longer occlusions; skipped frames no longer count against a track |
+| Lost boxes | not covered | drawn until the track is removed | drawn for 0.1 seconds | how long to remember a track and how long to show a guess are different questions |
+| Class | not covered | of the last detection | weighted majority of all detections | a detector changes its mind from frame to frame |
+
+### Results on the synthetic scenes
+
+The [synthetic scenes](#accuracy-gate) catch regressions; they do not measure accuracy on real video.
+
+| All 13 scenes, summed | HOTA | IDF1 | MOTA |
+|---|---|---|---|
+| First version | 64.1 | 66.7 | 71.9 |
+| First version with its bugs fixed | 88.9 | 95.3 | 93.5 |
+| This version | 90.1 | 96.2 | 94.0 |
+
+The first version stops with an error in two of the scenes. Against the fixed first version, the total is up and three scenes are worse:
+
+- `false_boxes` (MOTA 94.4 → 86.4): a track now waits a second for its next detection, so a second false box can confirm it, and the lower threshold lets one do so more easily.
+- `jitter` (IDF1 97.5 → 94.5): a track whose object has left waits long enough, and matches loosely enough, to be taken over by a new object. MOTA counts no identity switch for this, IDF1 does. Either old value alone avoids it.
+- `missed`, slightly (IDF1 94.1 → 92.9): the lower threshold.
+
+If you want a more detailed explanation of Kalman Filter, TensorRT, SORT algorithm, Hungarian algorithm and how to fine-tune an mmdetection model on BDD100K dataset, you can read my blog posts on Medium. You can find example codes and reading lists as well. They describe the first version.
 
 1) [Real-Time Object Detection And Tracking With TensorRT, Kalman Filter, and SORT Algorithm: Part 1 Training the Model](https://medium.com/@taylan.ates417311/real-time-object-detection-and-tracking-with-tensorrt-kalman-filter-and-sort-algorithm-part-1-a353143187aa)
 
@@ -171,12 +223,16 @@ Papers:
 
 2) [Simple Online and Realtime Tracking](https://arxiv.org/abs/1602.00763)
 
+3) [BoT-SORT: Robust Associations Multi-Pedestrian Tracking](https://arxiv.org/abs/2206.14651)
+
 Repositories:
 
-1) [kcg2015/Vehicle-Detection-and-Tracking](https://github.com/kcg2015/Vehicle-Detection-and-Tracking): parts of the tracking code (`tracker.py`, `process.py` and the `process_frame` function in `inference.py`) are adapted from this repository.
+The first version of this project (`v0-legacy`) adapted code from these repositories. The tracker in `tracking/` was designed and written for this project from the papers above.
 
-2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` that assigns detections to trackers closely follows the structure of the one there.
+1) [kcg2015/Vehicle-Detection-and-Tracking](https://github.com/kcg2015/Vehicle-Detection-and-Tracking): parts of the tracking code of the first version (`tracker.py`, `process.py` and the `process_frame` function in `inference.py`) were adapted from this repository.
 
-3) [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
+2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` of the first version that assigned detections to trackers closely followed the structure of the one there.
 
-4) [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0): parts of `docker/Dockerfile` are adapted from the Dockerfile in this repository. Its licence file, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).
+The program still uses code from [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
+
+`docker/Dockerfile` is partly adapted from the one in [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0). The licence file of that project, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).
