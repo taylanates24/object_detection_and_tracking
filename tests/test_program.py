@@ -4,6 +4,7 @@ The videos are made here. Each frame carries its number as a grey square in the 
 right corner; the boxes of the tests stay above it.
 """
 
+import os
 import sys
 import types
 from collections.abc import Callable
@@ -230,7 +231,103 @@ def test_the_command_line_names_the_config_file(tmp_path: Path) -> None:
     """There is no input video, so the program stops before it loads the model."""
     config = _write_config(tmp_path)
 
-    with pytest.raises(SystemExit, match="in.mp4: the frame rate reads as"):
+    with pytest.raises(SystemExit, match="in.mp4: cannot be opened"):
         inference.main(["--infer_cfg", config])
 
     assert "detector" not in sys.modules
+
+
+def _stops_before_the_model(folder: Path, message: str, **files: str) -> None:
+    """The program stops with the message and never asks for the detector."""
+    config = read_config(_write_config(folder, **files))
+    loaded: list = []
+
+    def load(section: DetectorConfig) -> Detector:
+        loaded.append(section)
+        return Detector()
+
+    with pytest.raises(SystemExit, match=message):
+        inference.run(config, load)
+
+    assert loaded == []
+
+
+@pytest.mark.parametrize("content", [None, b"not a video"])
+def test_an_input_that_cannot_be_opened_stops_the_program(
+    tmp_path: Path, content: bytes | None
+) -> None:
+    if content is not None:
+        (tmp_path / "in.mp4").write_bytes(content)
+
+    _stops_before_the_model(tmp_path, "in.mp4: cannot be opened")
+
+
+def test_a_missing_output_folder_stops_the_program(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+    out = str(tmp_path / "results" / "out.mp4")
+
+    _stops_before_the_model(tmp_path, "there is no folder", save_video_path=out)
+
+
+@pytest.mark.parametrize("spelled", ["in.mp4", "link.mp4", "sub/../in.mp4"])
+def test_the_input_video_is_not_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelled: str
+) -> None:
+    _make_video(tmp_path / "in.mp4")
+    (tmp_path / "link.mp4").symlink_to("in.mp4")
+    (tmp_path / "sub").mkdir()
+    monkeypatch.chdir(tmp_path)  # the output is given as a relative path
+    before = (tmp_path / "in.mp4").read_bytes()
+
+    _stops_before_the_model(tmp_path, "is the input video", save_video_path=spelled)
+
+    assert (tmp_path / "in.mp4").read_bytes() == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anything")
+@pytest.mark.parametrize("closed", ["folder", "out.mp4"])
+def test_an_output_without_the_right_to_write_stops_the_program(
+    tmp_path: Path, closed: str
+) -> None:
+    _make_video(tmp_path / "in.mp4")
+    (tmp_path / "folder").mkdir()
+    out = tmp_path / closed
+    if closed == "folder":
+        out.chmod(0o500)
+        out = out / "out.mp4"
+    else:
+        out.write_bytes(b"an older video")
+        out.chmod(0o400)
+
+    _stops_before_the_model(tmp_path, "no right to write", save_video_path=str(out))
+
+
+def test_a_folder_as_the_output_stops_the_program(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+
+    _stops_before_the_model(tmp_path, "is a folder", save_video_path=str(tmp_path))
+
+
+def test_a_model_that_does_not_load_leaves_the_old_output(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+    (tmp_path / "out.mp4").write_bytes(b"an older video")
+
+    def load(section: DetectorConfig) -> Detector:
+        raise RuntimeError("no such model")
+
+    with pytest.raises(RuntimeError, match="no such model"):
+        inference.run(read_config(_write_config(tmp_path)), load)
+
+    assert (tmp_path / "out.mp4").read_bytes() == b"an older video"
+
+
+def test_a_name_without_a_video_format_stops_the_program(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+    out = tmp_path / "notes.txt"
+    out.write_bytes(b"notes")
+    config = read_config(_write_config(tmp_path, save_video_path=str(out)))
+
+    with pytest.raises(SystemExit, match="notes.txt: cannot be written as a video"):
+        inference.run(config, lambda section: Detector())
+
+    assert out.read_bytes() == b"notes"

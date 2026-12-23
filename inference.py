@@ -13,7 +13,7 @@ import numpy as np
 from config import Config, DetectorConfig, read_config
 from drawing import draw_tracks
 from tracking import Detections, Tracker, Tracks
-from video import open_output, open_video
+from video import check_output, open_output, open_video
 
 
 class Detector(Protocol):
@@ -60,12 +60,14 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
 
     Args:
         config: What the config file says.
-        load: Returns the detector. It is called once the input video is open,
-            because a model takes long to load.
+        load: Returns the detector. A model takes long to load, so it is called after
+            the files are checked. The output file is opened only after it, so a
+            model that does not load leaves an older output as it is.
     """
     settings = config.tracking
     tracker = Tracker(settings.tracker)
     with open_video(config.input_video) as video:
+        check_output(config.output_video, config.input_video)
         detector = load(config.detector)
         with open_output(config.output_video, video) as output:
             for number, frame in enumerate(video.frames()):
