@@ -26,6 +26,7 @@ class Video(NamedTuple):
     capture: cv2.VideoCapture
     fps: float
     size: tuple[int, int]  # width, height
+    frame_count: int  # as the header of the file says, which may be wrong
 
     def frames(self) -> Iterator[np.ndarray]:
         """Yield every frame up to the end of the file."""
@@ -59,7 +60,8 @@ def open_video(path: str) -> Iterator[Video]:
         fps = frame_rate(capture, path)
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        yield Video(capture, fps, (width, height))
+        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        yield Video(capture, fps, (width, height), frame_count)
     finally:
         capture.release()
 

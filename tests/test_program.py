@@ -4,6 +4,7 @@ The videos are made here. Each frame carries its number as a grey square in the 
 right corner; the boxes of the tests stay above it.
 """
 
+import logging
 import os
 import sys
 import types
@@ -344,3 +345,60 @@ def test_the_video_is_written_at_the_frame_rate_of_the_input(
     capture = cv2.VideoCapture(str(tmp_path / "out.mp4"))
     assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(fps)
     capture.release()
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_a_run_ends_with_one_line_about_it(
+    program: Callable,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+
+    program(Detector())
+
+    (line,) = [record.getMessage() for record in caplog.records]
+    assert line.startswith(f"frames: {FRAMES}; ")
+    assert line.endswith(" ms a frame to detect, track and draw")
+    assert capsys.readouterr().out == ""  # nothing for every frame
+
+
+def test_dropped_detections_are_warned_about(
+    program: Callable, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = [float("nan")] * 4
+
+    program(Detector(lambda number: [CAR, broken] if number in (3, 4) else [CAR]))
+
+    (warning,) = _warnings(caplog)
+    assert warning.startswith("dropped detections: 2 ")
+
+
+def test_a_video_that_ends_too_early_is_warned_about(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Half of an AVI file: its header still says how many frames it had."""
+    source = tmp_path / "cut.avi"
+    writer = cv2.VideoWriter(str(source), cv2.VideoWriter.fourcc(*"MJPG"), FPS, SIZE)
+    noise = np.random.default_rng(0)
+    for _ in range(FRAMES):
+        writer.write(noise.integers(0, 255, (SIZE[1], SIZE[0], 3), np.uint8))
+    writer.release()
+    source.write_bytes(source.read_bytes()[: source.stat().st_size // 2])
+    config = _write_config(tmp_path, save=False, input_video=str(source))
+
+    inference.run(read_config(config), lambda section: Detector(lambda number: []))
+
+    (warning,) = _warnings(caplog)
+    assert f"of the {FRAMES} frames" in warning
+
+
+def test_a_video_without_a_frame_is_warned_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    inference.report(frames=0, expected=0, seconds=0.0, dropped=0)
+
+    assert _warnings(caplog) == ["no frame could be read"]
