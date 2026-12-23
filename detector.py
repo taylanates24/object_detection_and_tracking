@@ -66,12 +66,13 @@ class Detector:
 
         labels = np.concatenate(labels)
 
+        assert bboxes is not None and bboxes.shape[1] == 5
+        scores = bboxes[:, -1]
         if self.score_thr > 0:
-            assert bboxes is not None and bboxes.shape[1] == 5
-            scores = bboxes[:, -1]
             inds = scores > self.score_thr
             bboxes = bboxes[inds, :]
             labels = labels[inds]
+            scores = scores[inds]
 
         bboxes = bboxes[:, :4]
         new_boxes = np.empty_like(bboxes)
