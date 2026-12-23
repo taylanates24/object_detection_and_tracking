@@ -141,30 +141,30 @@
     },
     "invalid_box": {
       "input_sha256": "b9e0459013ec9fff8bdd26ca19ce9d2cd653a315e2847e9d0e18100087547770",
-      "error": "ValueError in frame 40",
-      "HOTA": 0.416479,
-      "DetA": 0.348645,
-      "AssA": 0.49784,
-      "IDF1": 0.533703,
-      "MOTA": 0.36398,
+      "error": null,
+      "HOTA": 0.909589,
+      "DetA": 0.904926,
+      "AssA": 0.914829,
+      "IDF1": 0.974327,
+      "MOTA": 0.948363,
       "IDSW": 0,
       "repeated_ids": 0
     }
   },
   "total": {
-    "HOTA": 0.649945,
-    "DetA": 0.68427,
-    "AssA": 0.618348,
-    "IDF1": 0.68427,
-    "MOTA": 0.732953,
+    "HOTA": 0.676145,
+    "DetA": 0.713165,
+    "AssA": 0.642661,
+    "IDF1": 0.707283,
+    "MOTA": 0.765238,
     "IDSW": 108,
     "repeated_ids": 1308
   },
   "mean": {
-    "HOTA": 0.633208,
-    "DetA": 0.733101,
-    "AssA": 0.568849,
-    "IDF1": 0.673326,
-    "MOTA": 0.767768
+    "HOTA": 0.67114,
+    "DetA": 0.775892,
+    "AssA": 0.600925,
+    "IDF1": 0.70722,
+    "MOTA": 0.81272
   }
 }

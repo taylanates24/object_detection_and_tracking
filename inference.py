@@ -9,6 +9,7 @@ import yaml
 from detector import Detector
 from process import (
     assign_detections_to_trackers,
+    drop_boxes_that_are_not_finite,
     process_matched_detections,
     process_unmatched_detections,
     process_unmatched_trackers,
@@ -52,7 +53,9 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
     """
 
     if frame_count % (num_skip_frame + 1) == 0:
-        z_box, labels, scores = detector.detect_image(img)
+        z_box, labels, scores = drop_boxes_that_are_not_finite(
+            *detector.detect_image(img)
+        )
 
     else:
         z_box, labels, scores = [], [], []
