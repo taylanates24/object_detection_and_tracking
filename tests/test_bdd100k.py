@@ -250,20 +250,19 @@ def test_a_run_writes_scores_and_where_they_come_from(
     assert "| mean of the categories |" in capsys.readouterr().out
 
 
-def test_the_new_tracker_can_be_measured_and_compared(
+def test_two_runs_are_compared_video_by_video(
     labels: Path, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     first = _run(labels, tmp_path / "a.json")
-    second = _run(labels, tmp_path / "b.json", "--new")
+    second = _run(labels, tmp_path / "b.json")
     capsys.readouterr()
 
     reports = [str(tmp_path / "a.json"), str(tmp_path / "b.json")]
     bdd100k_eval.main(["compare", *reports, "--repeats", "20"])
 
-    assert second["tracker"]["which"] == "tracking.Tracker"
-    assert second["tracker"]["settings"]["iou_threshold"] == 0.2
+    assert first["tracker"]["settings"]["iou_threshold"] == 0.2
     assert first["detections"] == second["detections"]
-    assert "| all |" in capsys.readouterr().out
+    assert "| all | +0.0 (+0.0 to +0.0) |" in capsys.readouterr().out
 
 
 def test_another_tree_gives_the_same_as_this_one(labels: Path, tmp_path: Path) -> None:
