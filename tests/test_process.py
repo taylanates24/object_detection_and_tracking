@@ -3,7 +3,11 @@ from collections import deque
 
 import numpy as np
 
-from process import *
+from process import (
+    process_matched_detections,
+    process_unmatched_detections,
+    process_unmatched_trackers,
+)
 from tracker import Tracker
 
 

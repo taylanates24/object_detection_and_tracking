@@ -57,11 +57,11 @@ def _stubbed_modules(names: Sequence[str]) -> Iterator[None]:
 
 
 def _import_inference() -> types.ModuleType:
-    """Import `inference` without mmdet and without a display.
+    """Import `inference` without mmdet.
 
-    `inference` imports `detector`, which needs mmdet, and `tkinter`, which it does not use.
+    `inference` imports `detector`, which needs mmdet.
     """
-    with _stubbed_modules(("detector", "tkinter")):
+    with _stubbed_modules(("detector",)):
         sys.modules["detector"].Detector = object
         return importlib.import_module("inference")
 

@@ -1,20 +1,24 @@
 import argparse
 import time
 from collections import deque
-from tkinter import *
 
 import cv2
 import numpy as np
 import yaml
 
 from detector import Detector
-from process import *
-from utils import *
+from process import (
+    assign_detections_to_trackers,
+    process_matched_detections,
+    process_unmatched_detections,
+    process_unmatched_trackers,
+)
+from utils import draw_boxes
 
 
 def process_frame(
     img: np.ndarray,
-    detector: Callable,
+    detector: Detector,
     frame_count: int,
     max_age: int,
     min_hits: int,
@@ -28,7 +32,7 @@ def process_frame(
 
     Args:
         img (np.ndarray): Input image.
-        detector (Callable): TensorRT detection module.
+        detector (Detector): TensorRT detection module.
         frame_count (int): The current frame number.
         max_age (int): A tracker will be deleted if there is no detection until the max_age.
         min_hits (int): If a detection show up min_hits time, a tracker will be assignet to that detection.

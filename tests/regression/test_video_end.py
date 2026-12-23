@@ -83,7 +83,6 @@ def test_video_ends_cleanly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     detector = types.ModuleType("detector")
     detector.Detector = FakeDetector
     monkeypatch.setitem(sys.modules, "detector", detector)
-    monkeypatch.setitem(sys.modules, "tkinter", types.ModuleType("tkinter"))
     monkeypatch.setattr(cv2, "VideoCapture", FakeCapture)
     monkeypatch.setattr(cv2, "VideoWriter", make_writer)
     monkeypatch.setattr(sys, "argv", ["inference.py", "--infer_cfg", str(config)])
