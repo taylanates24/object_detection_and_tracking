@@ -1,30 +1,24 @@
-"""Run a tracker on synthetic detections and record what it does.
+"""Run the tracker on synthetic detections and record what it does.
 
-The records are CSV lines without a header. `record` runs `inference.process_frame`:
+Every frame goes through `inference.process_frame`, so a record also shows what that
+function hands to the tracker. The records are CSV lines without a header:
 
     input   frame,y1,x1,y2,x2,label,score
-    track   T,frame,id,y1,x1,y2,x2,hits,no_losses,label,score
-    drawing D,frame,y1,x1,y2,x2,label,score
-
-`record_tracks` runs `tracking.Tracker` on the same inputs:
-
     track   T,frame,id,y1,x1,y2,x2,label,score,confirmed,lost,age
     shown   D,frame,id,y1,x1,y2,x2,label,score
 """
 
 import contextlib
 import importlib
-import itertools
 import sys
 import types
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from unittest import mock
 
 import numpy as np
 
 from tests.golden.scenes import SCENES, Detection, Scene, Settings
-from tracking import Detections, Tracker, TrackerConfig, Tracks
+from tracking import Tracker, TrackerConfig, Tracks
 
 DATA_DIR = Path(__file__).with_name("data")
 CLASS_NAMES = tuple(f"class{i}" for i in range(10))
@@ -74,74 +68,9 @@ def import_inference() -> types.ModuleType:
         return importlib.import_module("inference")
 
 
-@contextlib.contextmanager
-def _draw_calls(inference: types.ModuleType) -> Iterator[list]:
-    """Collect the box, label and score of every `draw_boxes` call, and still draw."""
-    draw_boxes = inference.draw_boxes
-    calls: list = []
-
-    def spy(image: np.ndarray, box: list, *args) -> np.ndarray:
-        _thickness, _class_names, label, score, _colors = args
-        calls.append((list(box), label, score))
-        return draw_boxes(image, box, *args)
-
-    with mock.patch.object(inference, "draw_boxes", spy):
-        yield calls
-
-
 def _number(value: float) -> str:
     """Write a number with at most three decimals: `100`, `100.25`."""
     return f"{float(value):.3f}".rstrip("0").rstrip(".")
-
-
-def _track_line(frame: int, track) -> str:
-    box = ",".join(_number(value) for value in track.box)
-    state = f"{track.hits},{track.no_losses},{track.label},{track.score:.3f}"
-    return f"T,{frame},{track.id},{box},{state}"
-
-
-def _draw_line(frame: int, box: list, label: int, score: float) -> str:
-    values = ",".join(_number(value) for value in box)
-    return f"D,{frame},{values},{label},{score:.3f}"
-
-
-def record(
-    frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
-) -> list[str]:
-    """Feed frames to `process_frame`; return a line per track and drawing call."""
-    inference = import_inference()
-    detector = FakeDetector()
-    tracks: list = []
-    track_ids = itertools.count()
-    colors = [(0, 0, 0)] * len(CLASS_NAMES)
-    image = np.zeros((720, 1280, 3), np.uint8)
-    lines: list[str] = []
-    for frame, detections in enumerate(frames):
-        detector.detections = detections
-        with _draw_calls(inference) as drawn:
-            inference.process_frame(
-                image,
-                detector,
-                frame,
-                settings.max_age,
-                settings.min_hits,
-                tracks,
-                track_ids,
-                colors,
-                settings.skip_frame,
-                settings.iou_thr,
-            )
-        lines.extend(_track_line(frame, track) for track in tracks)
-        lines.extend(_draw_line(frame, *call) for call in drawn)
-    return lines
-
-
-def _as_arrays(detections: list[Detection]) -> Detections:
-    """The arrays `detector.py` would hand over, in float32."""
-    boxes = np.array([d[:4] for d in detections], dtype=np.float32).reshape(-1, 4)
-    scores = np.array([d.score for d in detections], dtype=np.float32)
-    labels = np.array([d.label for d in detections], dtype=np.int32)
-    return Detections(boxes, scores, labels)
 
 
 def _box_fields(tracks: Tracks, row: int) -> str:
@@ -161,29 +90,28 @@ def _tracker_lines(frame: int, tracks: Tracks) -> list[str]:
     return lines
 
 
-def record_tracks(
+def record(
     frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
 ) -> list[str]:
-    """Feed frames to `tracking.Tracker`; return a line per track and shown box.
+    """Feed frames to `process_frame`; return a line per track and shown box.
 
-    The scenes keep their settings: `skip_frame` as it is, and `min_hits` plus one,
-    because the new tracker counts the first detection too. The rest is the default.
+    A scene sets `min_hits` and `skip_frame`; the rest is the default of the tracker.
     """
-    tracker = Tracker(TrackerConfig(min_hits=settings.min_hits + 1))
+    inference = import_inference()
+    detector = FakeDetector()
+    tracker = Tracker(TrackerConfig(min_hits=settings.min_hits))
     lines: list[str] = []
     for frame, detections in enumerate(frames):
+        detector.detections = detections
         run = frame % (settings.skip_frame + 1) == 0
-        found = _as_arrays(detections) if run else None
-        lines.extend(_tracker_lines(frame, tracker.update(found, 1 / FPS)))
+        found_by = detector if run else None
+        tracks = inference.process_frame(None, found_by, tracker, 1 / FPS)
+        lines.extend(_tracker_lines(frame, tracks))
     return lines
 
 
 def input_path(name: str) -> Path:
     return DATA_DIR / f"{name}.det.csv"
-
-
-def golden_path(name: str) -> Path:
-    return DATA_DIR / f"{name}.golden.csv"
 
 
 def tracks_path(name: str) -> Path:
@@ -225,7 +153,3 @@ def read_frames(name: str) -> list[list[Detection]]:
 
 def record_scene(name: str) -> list[str]:
     return record(read_frames(name), SCENES[name].settings)
-
-
-def record_scene_tracks(name: str) -> list[str]:
-    return record_tracks(read_frames(name), SCENES[name].settings)

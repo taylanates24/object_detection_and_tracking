@@ -11,7 +11,7 @@ import pytest
 
 from evaluation import runner, update
 from evaluation.drops import differences, drops, main
-from evaluation.replay import Session, replay
+from evaluation.replay import new_session, replay
 from evaluation.runner import load_settings, measure, prepare
 from evaluation.scenes import (
     SCENES,
@@ -24,7 +24,13 @@ from evaluation.scenes import (
 )
 from tests.golden.harness import import_inference
 
-SETTINGS = {"max_age": 3, "min_hits": 1, "skip_frame": 0, "iou_thr": 0.3}
+SETTINGS = {
+    "iou_threshold": 0.2,
+    "min_hits": 2,
+    "max_age": 1.0,
+    "keep_lost": 0.1,
+    "skip_frame": 0,
+}
 NOTHING = (np.zeros((0, 4)), np.zeros(0, dtype=int), np.zeros(0))
 
 
@@ -67,8 +73,8 @@ def test_the_bad_boxes_reach_the_tracker_input() -> None:
 
 
 def test_the_runner_reports_what_is_drawn() -> None:
-    session = Session(import_inference(), {**SETTINGS, "min_hits": 2})
-    for number in (0, 1):  # not matched often enough yet
+    session = new_session(import_inference(), {**SETTINGS, "min_hits": 3}, 30)
+    for number in (0, 1):  # not detected often enough yet
         ids, boxes, labels = session.step(number, _car(100))
         assert (ids.tolist(), boxes.shape, labels.shape) == ([], (0, 4), (0,))
     ids, boxes, labels = session.step(2, _car(100))
@@ -76,10 +82,14 @@ def test_the_runner_reports_what_is_drawn() -> None:
     assert boxes[0] == pytest.approx([100, 100, 180, 180], abs=1)
 
 
-def test_the_predicted_box_of_a_lost_object_is_reported_until_max_age() -> None:
-    frames = [_car(100)] * 2 + [NOTHING] * 4  # max_age is 3
-    reported, error = replay(import_inference(), frames, SETTINGS)
-    assert [ids.tolist() for ids, _, _ in reported] == [[], [0], [0], [0], [0], []]
+@pytest.mark.parametrize("fps, lost_frames", [(30, 3), (10, 1), (5, 0)])
+def test_the_box_of_a_lost_object_is_reported_for_keep_lost_seconds(
+    fps: float, lost_frames: int
+) -> None:
+    frames = [_car(100)] * 2 + [NOTHING] * 5
+    reported, error = replay(import_inference(), frames, SETTINGS, fps)
+    shown = [len(ids) for ids, _, _ in reported]
+    assert shown == [0, 1] + [1] * lost_frames + [0] * (5 - lost_frames)
     assert error is None
 
 
@@ -87,10 +97,15 @@ def test_after_a_crash_nothing_is_reported(monkeypatch: pytest.MonkeyPatch) -> N
     inference = import_inference()
     process_frame = inference.process_frame
 
-    def fail_in_frame_2(image: None, detector: object, number: int, *args) -> None:
-        if number == 2:
+    calls: list = []
+
+    def fail_in_frame_2(
+        image: None, detector: object, tracker: object, dt: float
+    ) -> object:
+        calls.append(dt)
+        if len(calls) == 3:
             raise ValueError("boom")
-        process_frame(image, detector, number, *args)
+        return process_frame(image, detector, tracker, dt)
 
     monkeypatch.setattr(inference, "process_frame", fail_in_frame_2)
     reported, error = replay(inference, [_car(100)] * 5, SETTINGS)
@@ -205,7 +220,7 @@ def test_other_differences_are_reported(recorded: dict) -> None:
     other["settings"]["max_age"] = 5
     other["scenes"]["rush"]["error"] = "ValueError in frame 7"
     lines = differences(recorded, other)
-    assert "settings max_age: 3 -> 5" in lines
+    assert "settings max_age: 1.0 -> 5" in lines
     assert "slow: recorded, but not measured any more" in lines
     assert "new: measured, but not recorded yet" in lines
     before = recorded["scenes"]["rush"]["error"]

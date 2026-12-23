@@ -17,10 +17,8 @@ class Detection(NamedTuple):
 
 
 class Settings(NamedTuple):
-    max_age: int = 3
-    min_hits: int = 1
-    skip_frame: int = 0
-    iou_thr: float = 0.3
+    min_hits: int = 2  # detections that confirm a track, the first one included
+    skip_frame: int = 0  # frames without detection after each one with it
 
 
 class Scene(NamedTuple):
@@ -40,7 +38,7 @@ def _box(
 
 
 def straight(frame: int) -> list[Detection]:
-    """Constant velocities, including one too slow and one too fast for the tracker."""
+    """Constant velocities, one box too slow and one too fast for the threshold."""
     boxes = [
         _box(100, 100 + 0.6 * frame, (80, 60)),
         _box(300 + 2.3 * frame, 200 + 7.0 * frame, (90, 120), 3, 0.8),
@@ -50,7 +48,7 @@ def straight(frame: int) -> list[Detection]:
         boxes.append(_box(50, 100 + 40.0 * (frame - 20), (50, 60), 6, 0.6))
     if frame < 12:  # IoU with its previous box is close to the threshold
         boxes.append(_box(620, 100 + 45.0 * frame, (60, 100), 4, 0.9))
-    if 12 <= frame < 24:  # small enough for the "+1" of the IoU to matter
+    if 12 <= frame < 24:  # small: its IoU depends on how pixels are counted
         boxes.append(_box(20, 700 + 11.0 * (frame - 12), (20, 20), 8, 0.9))
     return boxes
 
@@ -141,7 +139,7 @@ SCENES: dict[str, Scene] = {
     "crossing": Scene(40, crossing),
     "short_loss": Scene(32, short_loss),
     "long_loss": Scene(90, long_loss),
-    "low_score": Scene(32, low_score, Settings(min_hits=3)),
+    "low_score": Scene(32, low_score, Settings(min_hits=4)),
     "empty_frames": Scene(36, empty_frames),
     "skip_frames": Scene(30, skip_frames, Settings(skip_frame=1)),
     "crowd": Scene(32, crowd),
