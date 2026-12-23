@@ -1,0 +1,170 @@
+{
+  "settings": {
+    "max_age": 3,
+    "min_hits": 1,
+    "skip_frame": 0,
+    "iou_thr": 0.3,
+    "score_thr": 0.4
+  },
+  "scenes": {
+    "crossing": {
+      "input_sha256": "c9668471925e851001d1fc70027d50d93997d8902b3ac9d94e7a2fa284f62aa1",
+      "error": null,
+      "HOTA": 0.913425,
+      "DetA": 0.911844,
+      "AssA": 0.915122,
+      "IDF1": 0.978723,
+      "MOTA": 0.957265,
+      "IDSW": 0,
+      "repeated_ids": 0
+    },
+    "short_occlusion": {
+      "input_sha256": "d1803fca3791e39ac16103cfb89e2182c2de74e7b5ae22fd381fc0bb441069e5",
+      "error": null,
+      "HOTA": 0.864282,
+      "DetA": 0.863543,
+      "AssA": 0.865034,
+      "IDF1": 0.957655,
+      "MOTA": 0.912752,
+      "IDSW": 0,
+      "repeated_ids": 0
+    },
+    "long_occlusion": {
+      "input_sha256": "7c31367ae2ddddc9539f6e8df662b1e57a7c1ee035a7c29e5ebf8ed6048d921b",
+      "error": null,
+      "HOTA": 0.696626,
+      "DetA": 0.921515,
+      "AssA": 0.526817,
+      "IDF1": 0.645418,
+      "MOTA": 0.96,
+      "IDSW": 0,
+      "repeated_ids": 210
+    },
+    "turnover": {
+      "input_sha256": "bdc7c2a6a8b5fe5701c130620d9f2a0a7dae96558dc6697a7dd36af32c6d7aeb",
+      "error": null,
+      "HOTA": 0.584705,
+      "DetA": 0.834593,
+      "AssA": 0.409889,
+      "IDF1": 0.492929,
+      "MOTA": 0.879668,
+      "IDSW": 0,
+      "repeated_ids": 94
+    },
+    "rush": {
+      "input_sha256": "45c5cab56317f83201614433b2c891325437c07e18369b31c561097246b68b1d",
+      "error": "IndexError in frame 36",
+      "HOTA": 0.235664,
+      "DetA": 0.198036,
+      "AssA": 0.280473,
+      "IDF1": 0.344938,
+      "MOTA": 0.208414,
+      "IDSW": 0,
+      "repeated_ids": 0
+    },
+    "missed": {
+      "input_sha256": "2fa6a9f672f8a1e4055bc89e503fa3b61400b36a4b74c2cba70ff4928c0c8b24",
+      "error": null,
+      "HOTA": 0.756849,
+      "DetA": 0.872466,
+      "AssA": 0.656738,
+      "IDF1": 0.745821,
+      "MOTA": 0.938817,
+      "IDSW": 1,
+      "repeated_ids": 236
+    },
+    "false_boxes": {
+      "input_sha256": "d6dd911f043dc1d6b86479527a3807f170e52c4262b613223cb77cb8c07062f8",
+      "error": null,
+      "HOTA": 0.731951,
+      "DetA": 0.814445,
+      "AssA": 0.658363,
+      "IDF1": 0.75,
+      "MOTA": 0.863946,
+      "IDSW": 0,
+      "repeated_ids": 328
+    },
+    "jitter": {
+      "input_sha256": "ab56b8c63cdb01cb23e899d4eb7b6057aea1ade0d213193d49c6d9bb656fddd6",
+      "error": null,
+      "HOTA": 0.736798,
+      "DetA": 0.779681,
+      "AssA": 0.696426,
+      "IDF1": 0.890426,
+      "MOTA": 0.949451,
+      "IDSW": 0,
+      "repeated_ids": 24
+    },
+    "slow": {
+      "input_sha256": "d2262c9d7643bbcb88a92335795245a0cc084d2b00a605dddbdaa324d9b42194",
+      "error": null,
+      "HOTA": 0.875046,
+      "DetA": 0.873969,
+      "AssA": 0.876357,
+      "IDF1": 0.994238,
+      "MOTA": 0.988542,
+      "IDSW": 0,
+      "repeated_ids": 0
+    },
+    "low_fps": {
+      "input_sha256": "5fe1890842a0ee25504438f177a1214409993dd9efd8e1ec6f40a665d4c6c23a",
+      "error": null,
+      "HOTA": 0.367772,
+      "DetA": 0.510521,
+      "AssA": 0.266277,
+      "IDF1": 0.398734,
+      "MOTA": 0.347222,
+      "IDSW": 38,
+      "repeated_ids": 95
+    },
+    "low_score": {
+      "input_sha256": "33744bc2a3c647702383ecf7e5047df330e5a42ff1ea82417803dd60c4d3482a",
+      "error": null,
+      "HOTA": 0.716395,
+      "DetA": 0.868887,
+      "AssA": 0.591103,
+      "IDF1": 0.694001,
+      "MOTA": 0.940466,
+      "IDSW": 0,
+      "repeated_ids": 93
+    },
+    "broken_box": {
+      "input_sha256": "f446912a82048600fce9a040b63381455858bdac892cd1e92969d8aef008d2dd",
+      "error": null,
+      "HOTA": 0.335712,
+      "DetA": 0.732166,
+      "AssA": 0.154598,
+      "IDF1": 0.326656,
+      "MOTA": 0.670455,
+      "IDSW": 69,
+      "repeated_ids": 228
+    },
+    "invalid_box": {
+      "input_sha256": "b9e0459013ec9fff8bdd26ca19ce9d2cd653a315e2847e9d0e18100087547770",
+      "error": "ValueError in frame 40",
+      "HOTA": 0.416479,
+      "DetA": 0.348645,
+      "AssA": 0.49784,
+      "IDF1": 0.533703,
+      "MOTA": 0.36398,
+      "IDSW": 0,
+      "repeated_ids": 0
+    }
+  },
+  "total": {
+    "HOTA": 0.649945,
+    "DetA": 0.68427,
+    "AssA": 0.618348,
+    "IDF1": 0.68427,
+    "MOTA": 0.732953,
+    "IDSW": 108,
+    "repeated_ids": 1308
+  },
+  "mean": {
+    "HOTA": 0.633208,
+    "DetA": 0.733101,
+    "AssA": 0.568849,
+    "IDF1": 0.673326,
+    "MOTA": 0.767768
+  }
+}

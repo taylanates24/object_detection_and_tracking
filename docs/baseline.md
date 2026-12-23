@@ -58,6 +58,32 @@ python -B scripts/bench_tracker.py run --data detections.npz --repo <tree>
 `coverage report -i` warns that it cannot parse `config.py` and `config-3.py`.
 Neither is part of the totals.
 
+## Accuracy on synthetic scenes
+
+Measured later than the other numbers, with the code that was added for it.
+`inference.process_frame` of the tag runs on the 13 synthetic scenes of
+`evaluation/scenes.py`; the scores are those of the boxes it draws. The settings are
+those of `inference.yaml`. The scenes catch regressions, they do not measure accuracy
+on real video.
+
+```bash
+git archive v0-legacy | tar -x -C <tree>
+python -m evaluation.runner --tree <tree> --python <legacy-python>
+```
+
+`python` is the Python 3.12 environment of `requirements-dev.txt`, which generates
+the scenes and computes the metrics. `<legacy-python>` is the interpreter of the
+environment above, which runs the tracker.
+
+| Scenes | HOTA | IDF1 | MOTA |
+|---|---|---|---|
+| All 13, summed | 64.1 | 66.7 | 71.9 |
+| All 13, mean of the scenes | 61.3 | 64.3 | 74.8 |
+
+The tag stops with an error in two scenes, and nothing is counted as reported from
+that frame on: `rush` in frame 36 (`IndexError`, more than 30 IDs) and
+`invalid_box` in frame 20 (`ValueError`, a box with an infinite edge).
+
 ## Tracker speed
 
 **What is timed:** `inference.process_frame` only. There is no detector and no video

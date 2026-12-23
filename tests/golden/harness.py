@@ -56,7 +56,7 @@ def _stubbed_modules(names: Sequence[str]) -> Iterator[None]:
                 sys.modules[name] = module
 
 
-def _import_inference() -> types.ModuleType:
+def import_inference() -> types.ModuleType:
     """Import `inference` without mmdet.
 
     `inference` imports `detector`, which needs mmdet.
@@ -102,7 +102,7 @@ def record(
     frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
 ) -> list[str]:
     """Feed frames to `process_frame`; return a line per track and drawing call."""
-    inference = _import_inference()
+    inference = import_inference()
     detector = FakeDetector()
     tracks: list = []
     free_ids = deque(range(30))

@@ -1,0 +1,196 @@
+"""The synthetic scenes and the accuracy measured on them."""
+
+import copy
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from evaluation import update
+from evaluation.drops import differences
+from evaluation.replay import Session, replay
+from evaluation.runner import load_settings, measure, prepare
+from evaluation.scenes import (
+    SCENES,
+    Noise,
+    Scene,
+    Trajectory,
+    detections,
+    input_digest,
+    truth,
+)
+from tests.golden.harness import import_inference
+
+SETTINGS = {"max_age": 3, "min_hits": 1, "skip_frame": 0, "iou_thr": 0.3}
+NOTHING = (np.zeros((0, 4)), np.zeros(0, dtype=int), np.zeros(0))
+
+
+def _car(x: float) -> tuple:
+    """The detections of a frame with one object."""
+    box = np.array([[100.0, x, 180.0, x + 80.0]])
+    return box, np.array([2]), np.array([0.9])
+
+
+@pytest.mark.parametrize("name", sorted(SCENES))
+def test_a_scene_is_the_same_every_time(name: str) -> None:
+    scene = SCENES[name]
+    first, second = truth(scene), truth(scene)
+    assert input_digest(first, detections(scene, first)) == input_digest(
+        second, detections(scene, second)
+    )
+
+
+def test_scene_boxes_are_rounded_to_four_decimals() -> None:
+    scene = SCENES["missed"]
+    true = truth(scene)
+    for frame in (*true, *detections(scene, true)):
+        assert np.array_equal(frame.boxes, frame.boxes.round(4))
+
+
+def test_the_input_digest_sees_a_change_in_the_last_decimal() -> None:
+    scene = SCENES["crossing"]
+    true = truth(scene)
+    found = detections(scene, true)
+    before = input_digest(true, found)
+    found[10].boxes[0, 0] += 0.0001
+    assert input_digest(true, found) != before
+
+
+def test_the_bad_boxes_reach_the_tracker_input() -> None:
+    scene = SCENES["invalid_box"]
+    found = detections(scene, truth(scene))
+    bad = [n for n, frame in enumerate(found) if not np.isfinite(frame.boxes).all()]
+    assert bad == [20, 40]
+
+
+def test_the_runner_reports_what_is_drawn() -> None:
+    session = Session(import_inference(), {**SETTINGS, "min_hits": 2})
+    for number in (0, 1):  # not matched often enough yet
+        ids, boxes = session.step(number, _car(100))
+        assert (ids.tolist(), boxes.shape) == ([], (0, 4))
+    ids, boxes = session.step(2, _car(100))
+    assert ids.tolist() == [0]
+    assert boxes[0] == pytest.approx([100, 100, 180, 180], abs=1)
+
+
+def test_the_predicted_box_of_a_lost_object_is_reported_until_max_age() -> None:
+    frames = [_car(100)] * 2 + [NOTHING] * 4  # max_age is 3
+    reported, error = replay(import_inference(), frames, SETTINGS)
+    assert [ids.tolist() for ids, _ in reported] == [[], [0], [0], [0], [0], []]
+    assert error is None
+
+
+def test_after_a_crash_nothing_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    inference = import_inference()
+    process_frame = inference.process_frame
+
+    def fail_in_frame_2(image: None, detector: object, number: int, *args) -> None:
+        if number == 2:
+            raise ValueError("boom")
+        process_frame(image, detector, number, *args)
+
+    monkeypatch.setattr(inference, "process_frame", fail_in_frame_2)
+    reported, error = replay(inference, [_car(100)] * 5, SETTINGS)
+    # a new track is drawn from its second frame on
+    assert [len(ids) for ids, _ in reported] == [0, 1, 0, 0, 0]
+    assert error == "ValueError in frame 2"
+
+
+def test_detections_at_or_below_the_score_threshold_are_dropped() -> None:
+    def one_object(rng: np.random.RandomState) -> list[Trajectory]:
+        return [Trajectory(0, 0, 100, 100, 0, 0, 80, 80)]
+
+    for score, kept in ((0.4, 0), (0.4001, 1)):  # as `detector.py`: score > thr
+        scene = Scene(1, 1, one_object, Noise(score=score, score_spread=0))
+        assert len(prepare(scene, 0.4).inputs[0][0]) == kept
+
+
+def test_the_settings_are_those_of_inference_yaml() -> None:
+    assert load_settings() == {**SETTINGS, "score_thr": 0.4}
+
+
+@pytest.fixture(scope="module")
+def measured() -> dict:
+    return measure()
+
+
+@pytest.fixture
+def recorded() -> dict:
+    return json.loads(update.BASELINE.read_text())
+
+
+def test_the_accuracy_is_the_recorded_one(measured: dict, recorded: dict) -> None:
+    # a different input first: its scores cannot be compared with the recorded ones
+    inputs = [
+        f"{name}: input sha256 {scene['input_sha256'][:12]} is recorded, "
+        f"{measured['scenes'][name]['input_sha256'][:12]} was generated"
+        for name, scene in recorded["scenes"].items()
+        if name in measured["scenes"]
+        and scene["input_sha256"] != measured["scenes"][name]["input_sha256"]
+    ]
+    if inputs:
+        pytest.fail(
+            "The input of these scenes is not the recorded one, so their scores "
+            "cannot be compared. If the scenes were changed on purpose, run "
+            "`python -m evaluation.update`.\n" + "\n".join(inputs),
+            pytrace=False,
+        )
+    lines = differences(recorded, measured)
+    if lines:
+        pytest.fail(
+            "The accuracy changed. If this is intended, run "
+            "`python -m evaluation.update` and commit evaluation/baseline.json.\n"
+            + "\n".join(lines),
+            pytrace=False,
+        )
+
+
+def test_a_value_off_by_more_than_the_tolerance_is_reported(recorded: dict) -> None:
+    other = copy.deepcopy(recorded)
+    other["scenes"]["slow"]["HOTA"] += 5e-7
+    assert differences(recorded, other) == []
+    other["scenes"]["slow"]["HOTA"] += 0.001
+    old, new = recorded["scenes"]["slow"]["HOTA"], other["scenes"]["slow"]["HOTA"]
+    assert differences(recorded, other) == [
+        f"slow HOTA: {100 * old:.4f} -> {100 * new:.4f}"
+    ]
+
+
+def test_other_differences_are_reported(recorded: dict) -> None:
+    other = copy.deepcopy(recorded)
+    del other["scenes"]["slow"]
+    other["scenes"]["new"] = other["scenes"]["jitter"]
+    other["settings"]["max_age"] = 5
+    other["scenes"]["rush"]["error"] = None
+    lines = differences(recorded, other)
+    assert "settings max_age: 3 -> 5" in lines
+    assert "slow: recorded, but not measured any more" in lines
+    assert "new: measured, but not recorded yet" in lines
+    assert f"rush error: {recorded['scenes']['rush']['error']} -> None" in lines
+
+
+def test_update_records_the_measured_values(
+    recorded: dict,
+    measured: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    old = copy.deepcopy(recorded)
+    old["scenes"]["slow"]["IDF1"] = 0.5
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps(old))
+    monkeypatch.setattr(update, "BASELINE", baseline)
+    monkeypatch.setattr(update, "measure", lambda: measured)
+    monkeypatch.delenv("CI", raising=False)
+    assert update.main() == 0
+    assert json.loads(baseline.read_text()) == measured
+    new = 100 * measured["scenes"]["slow"]["IDF1"]
+    assert f"50.00 → {new:.2f}" in capsys.readouterr().out
+
+
+def test_update_refuses_to_run_in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setattr(update, "BASELINE", None)  # any use of it would fail
+    assert update.main() == 1
