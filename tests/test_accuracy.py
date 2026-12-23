@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from evaluation import update
-from evaluation.drops import differences
+from evaluation.drops import differences, drops, main
 from evaluation.replay import Session, replay
 from evaluation.runner import load_settings, measure, prepare
 from evaluation.scenes import (
@@ -194,3 +194,72 @@ def test_update_refuses_to_run_in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CI", "true")
     monkeypatch.setattr(update, "BASELINE", None)  # any use of it would fail
     assert update.main() == 1
+
+
+def _changed(report: dict, row: str, **values: object) -> dict:
+    """A copy of a report with new values in a scene, in the total or in the mean."""
+    copied = copy.deepcopy(report)
+    target = copied[row] if row in copied else copied["scenes"][row]
+    target.update(values)
+    return copied
+
+
+@pytest.mark.parametrize("row", ["slow", "total", "mean"])
+@pytest.mark.parametrize("score", ["HOTA", "IDF1", "MOTA"])
+def test_a_lower_score_is_a_drop(recorded: dict, row: str, score: str) -> None:
+    old = (recorded[row] if row in recorded else recorded["scenes"][row])[score]
+    lower = _changed(recorded, row, **{score: old - 0.01})
+    assert drops(recorded, lower) == [
+        f"{row} {score}: {100 * old:.4f} -> {100 * old - 1:.4f}"
+    ]
+    assert drops(lower, recorded) == []  # a higher score is not
+
+
+def test_a_removed_scene_and_a_changed_input_are_drops(recorded: dict) -> None:
+    removed = copy.deepcopy(recorded)
+    del removed["scenes"]["slow"]
+    assert drops(recorded, removed) == ["slow: the scene was removed"]
+    other_input = _changed(recorded, "slow", input_sha256="0" * 64)
+    assert drops(recorded, other_input) == [
+        "slow: the input changed, its scores cannot be compared"
+    ]
+
+
+def test_an_added_scene_is_not_a_drop(recorded: dict) -> None:
+    added = _changed(recorded, "total", HOTA=0.0)
+    added["scenes"]["new"] = added["scenes"]["rush"]
+    assert drops(recorded, added) == []
+
+
+@pytest.mark.parametrize(
+    "description, status",
+    [
+        ("", 1),
+        ("Removes dead tracks.", 1),
+        ("Accuracy drop: the old code revived dead tracks, which helped here.", 0),
+        ("Text before.\r\nAccuracy drop: expected\r\n", 0),
+        ("Accuracy drop:", 1),
+        ("Accuracy drop:   \nA reason on the next line.", 1),
+        ("We need no 'Accuracy drop: x' here.", 1),
+        ("$(exit 0) `exit 0`", 1),
+    ],
+)
+def test_a_drop_needs_a_reason_in_the_description(
+    recorded: dict,
+    description: str,
+    status: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = [tmp_path / "old.json", tmp_path / "new.json"]
+    paths[0].write_text(json.dumps(recorded))
+    paths[1].write_text(json.dumps(_changed(recorded, "slow", HOTA=0.1)))
+    monkeypatch.setenv("BODY", description)
+    assert main([str(path) for path in paths]) == status
+
+
+def test_no_reason_is_needed_without_a_drop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BODY", raising=False)
+    assert main([str(update.BASELINE)] * 2) == 0
