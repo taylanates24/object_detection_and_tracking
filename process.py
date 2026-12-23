@@ -143,5 +143,5 @@ def assign_detections_to_trackers(trackers: List[Callable], detections: List[np.
     else:
         matches = np.concatenate(matches,axis=0)
     
-    return matches, np.array(unmatched_detections), np.array(unmatched_trackers) 
+    return matches, np.array(sorted(unmatched_detections)), np.array(unmatched_trackers) 
 
