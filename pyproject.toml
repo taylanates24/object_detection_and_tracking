@@ -1,3 +1,22 @@
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+extend-exclude = ["configs"]
+
+# The benchmark also runs in the Python 3.8 environment of v0-legacy.
+[tool.ruff.per-file-target-version]
+"scripts/bench_tracker.py" = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C901", "PLR0912", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 50
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 xfail_strict = true

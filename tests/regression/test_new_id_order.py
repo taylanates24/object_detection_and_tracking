@@ -2,6 +2,7 @@
 
 The order used to depend on the assignment library.
 """
+
 from process import assign_detections_to_trackers
 
 

@@ -1,4 +1,5 @@
-# Python 3.8. The environment of v0-legacy; the golden files were recorded in it.
+# Python 3.8. Only for v0-legacy and scripts/bench_tracker.py; the golden files were
+# recorded in this environment.
 numpy==1.23.5
 scipy==1.9.3
 scikit-learn==0.22.2.post1
