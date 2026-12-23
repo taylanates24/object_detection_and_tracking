@@ -95,7 +95,7 @@ class Tracker:
         self.R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
         self.R = np.diag(self.R_diag_array)
 
-    def update_R(self) -> None:
+    def update_R(self) -> int:
         """Updates the measurement covariance, R."""
 
         R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
