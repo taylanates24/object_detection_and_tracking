@@ -6,6 +6,7 @@ The records are CSV lines without a header:
     track   T,frame,id,y1,x1,y2,x2,hits,no_losses,label,score
     drawing D,frame,y1,x1,y2,x2,label,score
 """
+
 import contextlib
 import importlib
 import sys
@@ -32,7 +33,9 @@ class FakeDetector:
         self.detections: List[Detection] = []
 
     def detect_image(self, image: np.ndarray) -> tuple:
-        boxes = np.array([d[:4] for d in self.detections], dtype=np.float32).reshape(-1, 4)
+        boxes = np.array([d[:4] for d in self.detections], dtype=np.float32).reshape(
+            -1, 4
+        )
         labels = np.array([d.label for d in self.detections], dtype=np.int32)
         scores = np.array([d.score for d in self.detections], dtype=np.float32)
         return list(boxes), labels, scores
@@ -94,7 +97,9 @@ def _draw_line(frame: int, box: list, label: int, score: float) -> str:
     return f"D,{frame},{values},{label},{score:.3f}"
 
 
-def record(frames: List[List[Detection]], settings: Settings = DEFAULT_SETTINGS) -> List[str]:
+def record(
+    frames: List[List[Detection]], settings: Settings = DEFAULT_SETTINGS
+) -> List[str]:
     """Feed the frames to `process_frame` and return one line per track and drawing call."""
     inference = _import_inference()
     detector = FakeDetector()
@@ -106,8 +111,18 @@ def record(frames: List[List[Detection]], settings: Settings = DEFAULT_SETTINGS)
     for frame, detections in enumerate(frames):
         detector.detections = detections
         with _draw_calls(inference) as drawn:
-            inference.process_frame(image, detector, frame, settings.max_age, settings.min_hits,
-                                    tracks, free_ids, colors, settings.skip_frame, settings.iou_thr)
+            inference.process_frame(
+                image,
+                detector,
+                frame,
+                settings.max_age,
+                settings.min_hits,
+                tracks,
+                free_ids,
+                colors,
+                settings.skip_frame,
+                settings.iou_thr,
+            )
         lines.extend(_track_line(frame, track) for track in tracks)
         lines.extend(_draw_line(frame, *call) for call in drawn)
     return lines
@@ -140,7 +155,9 @@ def input_lines(scene: Scene) -> List[str]:
 
 def _parse_input_line(line: str) -> tuple:
     frame, y1, x1, y2, x2, label, score = line.split(",")
-    return int(frame), Detection(float(y1), float(x1), float(y2), float(x2), int(label), float(score))
+    return int(frame), Detection(
+        float(y1), float(x1), float(y2), float(x2), int(label), float(score)
+    )
 
 
 def read_frames(name: str) -> List[List[Detection]]:

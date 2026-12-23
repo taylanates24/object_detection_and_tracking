@@ -2,6 +2,7 @@
 
 Boxes use the order of the detector: y1, x1, y2, x2.
 """
+
 from typing import Callable, Dict, List, NamedTuple, Tuple
 
 
@@ -30,7 +31,9 @@ class Scene(NamedTuple):
         return [self.detections(frame) for frame in range(self.frame_count)]
 
 
-def _box(y: float, x: float, size: Tuple[float, float], label: int = 2, score: float = 0.9) -> Detection:
+def _box(
+    y: float, x: float, size: Tuple[float, float], label: int = 2, score: float = 0.9
+) -> Detection:
     height, width = size
     return Detection(y, x, y + height, x + width, label, score)
 
@@ -63,7 +66,9 @@ def short_loss(frame: int) -> List[Detection]:
     """An object goes undetected for two and then for three frames."""
     boxes = [_box(100, 100 + 4.0 * frame, (80, 80), 2, 0.9)]
     if frame not in (10, 11, 20, 21, 22):
-        boxes.append(_box(400, 500 + 3.0 * frame, (90, 60), 0, 0.5 + 0.01 * (frame % 7)))
+        boxes.append(
+            _box(400, 500 + 3.0 * frame, (90, 60), 0, 0.5 + 0.01 * (frame % 7))
+        )
     return boxes
 
 
@@ -75,7 +80,10 @@ def long_loss(frame: int) -> List[Detection]:
     if frame >= 35:
         boxes.append(_box(200, 900 + 2.0 * frame, (60, 60), 1, 0.7))
     if frame >= 70:
-        boxes += [_box(600, 100 + 200 * i + 2.0 * frame, (60, 60), i, 0.6 + 0.05 * i) for i in range(5)]
+        boxes += [
+            _box(600, 100 + 200 * i + 2.0 * frame, (60, 60), i, 0.6 + 0.05 * i)
+            for i in range(5)
+        ]
     return boxes
 
 
@@ -83,7 +91,11 @@ def low_score(frame: int) -> List[Detection]:
     """Scores near the detector threshold, gaps, a flickering class and isolated hits."""
     boxes = [_box(100, 100 + 2.0 * frame, (80, 80), 3 if frame % 7 == 3 else 2, 0.95)]
     if frame % 3 != 2:
-        boxes.append(_box(300, 300 + 2.0 * frame, (60, 60), 0, round(0.41 + 0.01 * (frame % 5), 2)))
+        boxes.append(
+            _box(
+                300, 300 + 2.0 * frame, (60, 60), 0, round(0.41 + 0.01 * (frame % 5), 2)
+            )
+        )
     if frame in (5, 15, 25, 30):
         boxes.append(_box(500, 500, (40, 40), 9, 0.41))
     return boxes
@@ -93,12 +105,18 @@ def empty_frames(frame: int) -> List[Detection]:
     """Frames without any detection: at the start, for two frames and for eight."""
     if frame < 3 or frame in (10, 11) or 18 <= frame < 26:
         return []
-    return [_box(100, 100 + 3.0 * frame, (80, 80)), _box(300, 600 - 3.0 * frame, (80, 80), 3, 0.7)]
+    return [
+        _box(100, 100 + 3.0 * frame, (80, 80)),
+        _box(300, 600 - 3.0 * frame, (80, 80), 3, 0.7),
+    ]
 
 
 def skip_frames(frame: int) -> List[Detection]:
     """Two objects, run with the detector on every other frame."""
-    return [_box(100, 100 + 6.0 * frame, (80, 80)), _box(300, 600 - 5.0 * frame, (90, 70), 3, 0.7)]
+    return [
+        _box(100, 100 + 6.0 * frame, (80, 80)),
+        _box(300, 600 - 5.0 * frame, (90, 70), 3, 0.7),
+    ]
 
 
 def crowd(frame: int) -> List[Detection]:
@@ -111,7 +129,9 @@ def crowd(frame: int) -> List[Detection]:
         x = 40 + 200 * column + (1.0 + 0.3 * row) * frame
         boxes.append(_box(40 + 170 * row, x, (90, 70), i % 10, 0.5 + 0.01 * i))
     if frame >= 20:
-        boxes += [_box(640, 40 + 200 * j + 1.7 * frame, (60, 60), j, 0.6) for j in range(4)]
+        boxes += [
+            _box(640, 40 + 200 * j + 1.7 * frame, (60, 60), j, 0.6) for j in range(4)
+        ]
     return boxes
 
 

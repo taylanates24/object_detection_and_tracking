@@ -6,6 +6,7 @@
 It prints how many lines were added and removed in each file; explain those changes in the
 pull request.
 """
+
 import argparse
 import difflib
 import os
@@ -37,7 +38,9 @@ def _write(path: Path, lines: List[str]) -> None:
 def _parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Rewrite golden files.")
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--scene", action="append", choices=sorted(SCENES), help="repeatable")
+    target.add_argument(
+        "--scene", action="append", choices=sorted(SCENES), help="repeatable"
+    )
     target.add_argument("--all", action="store_true", help="every scene")
     return parser.parse_args(argv)
 
