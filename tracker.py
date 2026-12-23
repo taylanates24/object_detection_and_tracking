@@ -84,7 +84,7 @@ class Tracker:
 
         if Q_comp_mat is None:
             self.Q_comp_mat = np.array(
-                [[self.dt**4 / 4.0, self.dt**3 / 2.0], [self.dt**3 / 2.0, 2.0]]
+                [[self.dt**4 / 4.0, self.dt**3 / 2.0], [self.dt**3 / 2.0, self.dt**2]]
             )
 
         self.Q = block_diag(
