@@ -237,7 +237,10 @@ def replay_tracks(
     inference: types.ModuleType, frames: list[tuple], cfg: dict
 ) -> dict[str, Any]:
     """Run a tree whose `process_frame` takes a tracker, and time each frame."""
-    settings = inference.read_settings(cfg, "inference.yaml")
+    read_settings = getattr(inference, "read_settings", None)
+    if read_settings is None:  # later trees keep it in `config.py`
+        read_settings = importlib.import_module("config").read_settings
+    settings = read_settings(cfg, "inference.yaml")
     tracker = inference.Tracker(settings.tracker)
     detector = ReplayDetector(frames)
     blank = np.zeros(IMAGE_SHAPE, dtype=np.uint8)

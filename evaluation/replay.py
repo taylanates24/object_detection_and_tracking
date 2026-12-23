@@ -62,6 +62,12 @@ class Feed:
         return Detections(boxes.astype(np.float32), scores.astype(np.float32), labels)
 
 
+def settings_reader(inference: types.ModuleType) -> object:
+    """Return `read_settings` of a tree; later trees keep it in `config.py`."""
+    reader = getattr(inference, "read_settings", None)
+    return reader or importlib.import_module("config").read_settings
+
+
 class TrackerSession:
     """One video for a tree whose `process_frame` takes a tracker."""
 
@@ -70,7 +76,7 @@ class TrackerSession:
     ) -> None:
         section = {key: value for key, value in settings.items() if key != "score_thr"}
         self.inference = inference
-        self.settings = inference.read_settings(section, "settings")
+        self.settings = settings_reader(inference)(section, "settings")
         self.tracker = inference.Tracker(self.settings.tracker)
         self.dt = 1 / fps
         self.feed = Feed()
