@@ -1,6 +1,6 @@
 import numpy as np
 from tracker import Tracker
-from sklearn.utils.linear_assignment_ import linear_assignment
+from scipy.optimize import linear_sum_assignment
 from typing import List, Callable, Tuple
 from collections import deque
 from utils import calc_iou
@@ -115,7 +115,7 @@ def assign_detections_to_trackers(trackers: List[Callable], detections: List[np.
     if len(trackers) and len(detections):
         IOU_mat = calc_iou(np.array(trackers), np.array(detections))
     
-    matched_idx = linear_assignment(-IOU_mat)        
+    matched_idx = np.stack(linear_sum_assignment(-IOU_mat), axis=1)        
 
     unmatched_trackers, unmatched_detections = [], []
     
