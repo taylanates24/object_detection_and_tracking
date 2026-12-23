@@ -184,6 +184,8 @@ if __name__ == "__main__":
 
     while cap.isOpened():
         ret, frame = cap.read()
+        if not ret:
+            break
         st = time.time()
         image = process_frame(
             img=frame,

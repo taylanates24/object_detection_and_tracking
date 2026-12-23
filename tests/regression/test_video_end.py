@@ -62,11 +62,6 @@ class FakeWriter:
         self.released = True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the end of the video is not checked",
-)
 def test_video_ends_cleanly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(
