@@ -1,0 +1,22 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+xfail_strict = true
+addopts = "--strict-markers"
+markers = ["gpu: needs a CUDA device; not run in CI"]
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = [
+    "tests/*",
+    "scripts/*",
+    "configs/*",
+    "convert_tensorrt.py",  # needs a CUDA device
+]
+
+# The threshold covers the tracker core only. To see every file:
+# coverage report --include="*" --fail-under=0
+[tool.coverage.report]
+show_missing = true
+fail_under = 90
+include = ["tracker.py", "process.py", "utils.py"]
