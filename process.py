@@ -29,7 +29,7 @@ def process_unmatched_detections(z_box: List[np.ndarray], unmatched_dets: np.nda
         z = np.expand_dims(z, axis=0).T
         tmp_trk = Tracker() 
         
-        x = np.array([[z[0], 0, z[1], 0, z[2], 0, z[3], 0]], dtype=object).T
+        x = np.array([z[0, 0], 0, z[1, 0], 0, z[2, 0], 0, z[3, 0], 0], dtype=float).reshape(-1, 1)
         tmp_trk.x_state = x
         tmp_trk.predict_only()
         
