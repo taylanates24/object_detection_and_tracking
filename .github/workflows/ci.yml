@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+    # "edited" reruns the checks when the title changes: the golden check reads it.
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new run for a pull request cancels the older one. Each push to main gets its own
+# group, because a shared group keeps only one waiting run and drops the others.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and its parents, for the golden check
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
+
+      - name: Install
+        id: install
+        run: python -m pip install -r requirements-dev.txt -c constraints.txt
+
+      - name: Lint, format and types
+        run: pre-commit run --all-files --show-diff-on-failure
+
+      - name: Tests
+        id: tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: coverage run -m pytest -rx
+
+      - name: Coverage of the tracker core
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        run: coverage report
+
+      - name: Golden files change only in fix, feat and test pull requests
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- tests/golden/data; then
+            echo "No golden file changed."
+          elif [[ "$TITLE" =~ ^(fix|feat|test)(\([^\)]*\))?!?: ]]; then
+            echo "Golden files changed; the title allows it."
+          else
+            git diff --stat HEAD^1 HEAD -- tests/golden/data
+            echo "::error::Golden files changed, but the title is not fix, feat or test."
+            exit 1
+          fi
