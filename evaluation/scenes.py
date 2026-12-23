@@ -57,6 +57,7 @@ class Scene(NamedTuple):
     objects: Callable[[np.random.RandomState], list[Trajectory]]
     noise: Noise = Noise()
     extra_boxes: tuple[tuple[int, Box], ...] = ()  # (frame, box) added as they are
+    fps: float = 30.0
 
 
 class Truth(NamedTuple):
@@ -327,6 +328,7 @@ SCENES: dict[str, Scene] = {
         120,
         _traffic(30, 22, life=(12, 40)),
         Noise(jitter=0.04, miss=0.08, false_per_frame=0.3),
+        fps=5.0,
     ),
     "low_score": Scene(
         1007,

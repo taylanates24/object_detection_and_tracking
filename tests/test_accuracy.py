@@ -264,3 +264,9 @@ def test_no_reason_is_needed_without_a_drop(
 ) -> None:
     monkeypatch.delenv("BODY", raising=False)
     assert main([str(update.BASELINE)] * 2) == 0
+
+
+def test_every_scene_has_30_frames_per_second_but_low_fps() -> None:
+    assert {name: scene.fps for name, scene in SCENES.items() if scene.fps != 30} == {
+        "low_fps": 5
+    }
