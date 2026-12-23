@@ -221,6 +221,7 @@ def replay(inference: types.ModuleType, frames: list[tuple], cfg: dict) -> dict:
     ids = id_argument(inference)
     blank = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
     durations = []
+    seen: dict[int, Any] = {}  # holds the tracks, so no id() is used twice
     for index in range(len(frames)):
         detector.index = index
         image = blank.copy()
@@ -238,8 +239,9 @@ def replay(inference: types.ModuleType, frames: list[tuple], cfg: dict) -> dict:
             **ids,
         )
         durations.append(time.perf_counter_ns() - start)
+        seen.update((id(track), track) for track in tracks)
     alive = sum(t.no_losses <= cfg["max_age"] for t in tracks)
-    return {"ns": durations, "tracks_total": len(tracks), "tracks_alive": alive}
+    return {"ns": durations, "tracks_total": len(seen), "tracks_alive": alive}
 
 
 def worker(args: argparse.Namespace) -> None:
