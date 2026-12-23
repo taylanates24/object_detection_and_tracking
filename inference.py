@@ -4,6 +4,7 @@ python inference.py --infer_cfg inference.yaml
 """
 
 import argparse
+import logging
 import time
 from collections.abc import Callable, Sequence
 from typing import Protocol
@@ -14,6 +15,8 @@ from config import Config, DetectorConfig, read_config
 from drawing import draw_tracks
 from tracking import Detections, Tracker, Tracks
 from video import check_output, open_output, open_video
+
+log = logging.getLogger(__name__)
 
 
 class Detector(Protocol):
@@ -55,6 +58,33 @@ def process_frame(
     return tracker.update(detections, dt)
 
 
+def report(frames: int, expected: int, seconds: float, dropped: int) -> None:
+    """Log what a run did, and warn about what was lost.
+
+    Args:
+        frames: The number of frames that were read.
+        expected: The number of frames that the header of the video states.
+        seconds: Spent to detect, track and draw, without reading and writing.
+        dropped: Detections that the tracker could not use.
+    """
+    if frames:
+        each = 1000 * seconds / frames
+        log.info("frames: %d; %.1f ms a frame to detect, track and draw", frames, each)
+    else:
+        log.warning("no frame could be read")
+    if frames < expected:
+        log.warning(
+            "only %d of the %d frames of the video were read; it may be damaged",
+            frames,
+            expected,
+        )
+    if dropped:
+        log.warning(
+            "dropped detections: %d (no finite score, or no box with an area)",
+            dropped,
+        )
+
+
 def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     """Track the objects of the input video and write the output video.
 
@@ -66,18 +96,21 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     """
     settings = config.tracking
     tracker = Tracker(settings.tracker)
+    frames, seconds = 0, 0.0
     with open_video(config.input_video) as video:
         check_output(config.output_video, config.input_video)
         detector = load(config.detector)
         with open_output(config.output_video, video) as output:
             for number, frame in enumerate(video.frames()):
-                start = time.time()
+                start = time.perf_counter()
                 found_by = detector if settings.detects_on(number) else None
                 tracks = process_frame(frame, found_by, tracker, 1 / video.fps)
                 shown = tracks.visible(settings.keep_lost)
                 draw_tracks(frame, shown, detector.class_names)
-                print("process time: ", 1000 * (time.time() - start))
+                seconds += time.perf_counter() - start
                 output.write(frame)
+                frames = number + 1
+    report(frames, video.frame_count, seconds, tracker.dropped_detections)
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
@@ -89,6 +122,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
         "--infer_cfg", default="inference.yaml", help="inference config file"
     )
     options = parser.parse_args(arguments)
+    logging.basicConfig(format="%(levelname)s: %(message)s")
+    log.setLevel(logging.INFO)  # not the root: the packages of a model log there
     run(read_config(options.infer_cfg), load_detector)
 
 
