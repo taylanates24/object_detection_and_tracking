@@ -1,10 +1,15 @@
-"""Run `inference.process_frame` on synthetic detections and record what it does.
+"""Run a tracker on synthetic detections and record what it does.
 
-The records are CSV lines without a header:
+The records are CSV lines without a header. `record` runs `inference.process_frame`:
 
     input   frame,y1,x1,y2,x2,label,score
     track   T,frame,id,y1,x1,y2,x2,hits,no_losses,label,score
     drawing D,frame,y1,x1,y2,x2,label,score
+
+`record_tracks` runs `tracking.Tracker` on the same inputs:
+
+    track   T,frame,id,y1,x1,y2,x2,label,score,confirmed,lost,age
+    shown   D,frame,id,y1,x1,y2,x2,label,score
 """
 
 import contextlib
@@ -19,10 +24,13 @@ from unittest import mock
 import numpy as np
 
 from tests.golden.scenes import SCENES, Detection, Scene, Settings
+from tracking import Detections, Tracker, TrackerConfig, Tracks
 
 DATA_DIR = Path(__file__).with_name("data")
 CLASS_NAMES = tuple(f"class{i}" for i in range(10))
 DEFAULT_SETTINGS = Settings()
+FPS = 30  # of every golden scene
+KEEP_LOST = 0.1  # seconds for which a lost box is shown
 
 
 class FakeDetector:
@@ -128,12 +136,58 @@ def record(
     return lines
 
 
+def _as_arrays(detections: list[Detection]) -> Detections:
+    """The arrays `detector.py` would hand over, in float32."""
+    boxes = np.array([d[:4] for d in detections], dtype=np.float32).reshape(-1, 4)
+    scores = np.array([d.score for d in detections], dtype=np.float32)
+    labels = np.array([d.label for d in detections], dtype=np.int32)
+    return Detections(boxes, scores, labels)
+
+
+def _box_fields(tracks: Tracks, row: int) -> str:
+    box = ",".join(_number(value) for value in tracks.boxes[row])
+    return f"{box},{tracks.labels[row]},{tracks.scores[row]:.3f}"
+
+
+def _tracker_lines(frame: int, tracks: Tracks) -> list[str]:
+    lines = []
+    for row, number in enumerate(tracks.ids):
+        state = f"{int(tracks.confirmed[row])},{int(tracks.lost[row])}"
+        fields = f"{_box_fields(tracks, row)},{state},{_number(tracks.age[row])}"
+        lines.append(f"T,{frame},{number},{fields}")
+    shown = tracks.visible(KEEP_LOST)
+    for row, number in enumerate(shown.ids):
+        lines.append(f"D,{frame},{number},{_box_fields(shown, row)}")
+    return lines
+
+
+def record_tracks(
+    frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
+) -> list[str]:
+    """Feed frames to `tracking.Tracker`; return a line per track and shown box.
+
+    The scenes keep their settings: `skip_frame` as it is, and `min_hits` plus one,
+    because the new tracker counts the first detection too. The rest is the default.
+    """
+    tracker = Tracker(TrackerConfig(min_hits=settings.min_hits + 1))
+    lines: list[str] = []
+    for frame, detections in enumerate(frames):
+        run = frame % (settings.skip_frame + 1) == 0
+        found = _as_arrays(detections) if run else None
+        lines.extend(_tracker_lines(frame, tracker.update(found, 1 / FPS)))
+    return lines
+
+
 def input_path(name: str) -> Path:
     return DATA_DIR / f"{name}.det.csv"
 
 
 def golden_path(name: str) -> Path:
     return DATA_DIR / f"{name}.golden.csv"
+
+
+def tracks_path(name: str) -> Path:
+    return DATA_DIR / f"{name}.tracks.csv"
 
 
 def read_lines(path: Path) -> list[str]:
@@ -171,3 +225,7 @@ def read_frames(name: str) -> list[list[Detection]]:
 
 def record_scene(name: str) -> list[str]:
     return record(read_frames(name), SCENES[name].settings)
+
+
+def record_scene_tracks(name: str) -> list[str]:
+    return record_tracks(read_frames(name), SCENES[name].settings)
