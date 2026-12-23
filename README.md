@@ -119,7 +119,7 @@ In this flowchart:
 
 `Detection` is a TensorRT module of YOLOX-x model.
 
-`min_hits` is the number of consecutive frames where an object appears. After min_hits, a tracker is created for that object. The aim is the minimization of false positives. It can be changed in `inference.yaml` file.
+`min_hits` is how many times a track has to be matched with a detection before its box is drawn. A track is created for every unmatched detection at once; the frame that creates it does not count, and the matches do not have to be in consecutive frames. The aim is to hide false positives. It can be changed in `inference.yaml`.
 
 `max_age` is the number of consecutive frames that a tracked object cannot be detected. That means the object may go out of frame. After `max_age`, the tracker is deleted.
 
