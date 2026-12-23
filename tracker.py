@@ -84,7 +84,7 @@ class Tracker:
 
         if Q_comp_mat is None:
             self.Q_comp_mat = np.array(
-                [[self.dt**4 / 4.0, self.dt**3 / 2.0], [self.dt**3 / 2.0, self.dt**2]]
+                [[self.dt**4 / 4.0, self.dt**3 / 2.0], [self.dt**3 / 2.0, 2.0]]
             )
 
         self.Q = block_diag(
@@ -95,7 +95,7 @@ class Tracker:
         self.R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
         self.R = np.diag(self.R_diag_array)
 
-    def update_R(self) -> int:
+    def update_R(self) -> None:
         """Updates the measurement covariance, R."""
 
         R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
