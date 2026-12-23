@@ -8,17 +8,14 @@ function hands to the tracker. The records are CSV lines without a header:
     shown   D,frame,id,y1,x1,y2,x2,label,score
 """
 
-import contextlib
 import importlib
-import sys
 import types
-from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
 
 from tests.golden.scenes import SCENES, Detection, Scene, Settings
-from tracking import Tracker, TrackerConfig, Tracks
+from tracking import Detections, Tracker, TrackerConfig, Tracks
 
 DATA_DIR = Path(__file__).with_name("data")
 CLASS_NAMES = tuple(f"class{i}" for i in range(10))
@@ -28,44 +25,23 @@ KEEP_LOST = 0.1  # seconds for which a lost box is shown
 
 
 class FakeDetector:
-    """Stands in for `detector.Detector` and returns the same types."""
+    """Returns the detections it was given, as a detector does."""
+
+    class_names = CLASS_NAMES
 
     def __init__(self) -> None:
-        self.detector = types.SimpleNamespace(CLASSES=CLASS_NAMES)
         self.detections: list[Detection] = []
 
-    def detect_image(self, image: np.ndarray) -> tuple:
-        boxes = np.array([d[:4] for d in self.detections], dtype=np.float32).reshape(
-            -1, 4
-        )
+    def detect(self, image: np.ndarray | None) -> Detections:
+        boxes = np.array([d[:4] for d in self.detections], dtype=np.float32)
         labels = np.array([d.label for d in self.detections], dtype=np.int32)
         scores = np.array([d.score for d in self.detections], dtype=np.float32)
-        return list(boxes), labels, scores
-
-
-@contextlib.contextmanager
-def _stubbed_modules(names: Sequence[str]) -> Iterator[None]:
-    saved = {name: sys.modules.get(name) for name in names}
-    for name in names:
-        sys.modules[name] = types.ModuleType(name)
-    try:
-        yield
-    finally:
-        for name, module in saved.items():
-            if module is None:
-                del sys.modules[name]
-            else:
-                sys.modules[name] = module
+        return Detections(boxes.reshape(-1, 4), scores, labels)
 
 
 def import_inference() -> types.ModuleType:
-    """Import `inference` without mmdet.
-
-    `inference` imports `detector`, which needs mmdet.
-    """
-    with _stubbed_modules(("detector",)):
-        sys.modules["detector"].Detector = object
-        return importlib.import_module("inference")
+    """Import `inference`, which needs no package of a model."""
+    return importlib.import_module("inference")
 
 
 def _number(value: float) -> str:
