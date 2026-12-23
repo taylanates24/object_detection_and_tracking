@@ -37,7 +37,7 @@ class Settings(NamedTuple):
         return number % (self.skip_frame + 1) == 0
 
 
-def _check_values(section: dict, path: str) -> None:
+def _check_values(section: dict[str, Any], path: str) -> None:
     """Stop at a value of the wrong type or outside its range."""
     for key, value in section.items():
         kinds, allows, expected = RULES[key]
@@ -48,7 +48,7 @@ def _check_values(section: dict, path: str) -> None:
             )
 
 
-def read_settings(section: dict, path: str) -> Settings:
+def read_settings(section: dict[str, Any], path: str) -> Settings:
     """Check the `tracker` section; a key that is not given keeps its default.
 
     A key that is not known stops the program, and so does a value that makes no

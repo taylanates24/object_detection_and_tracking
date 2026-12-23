@@ -297,10 +297,11 @@ def worker(args: argparse.Namespace) -> None:
     cv2.setNumThreads(1)
     repo = args.repo.resolve()
     inference = load_inference(repo)
-    if not args.draw:
-        inference.draw_boxes = keep_image
     frames = load_frames(args.data, args.scenario)[: args.frames]
     run_frames = replay_tracks if takes_tracker(inference) else replay
+    if not args.draw:  # the function that each kind of tree draws with
+        name = "draw_tracks" if takes_tracker(inference) else "draw_boxes"
+        setattr(inference, name, keep_image)
     result = run_frames(inference, frames, tracker_settings(repo))
     result["objects_total"] = count_objects(args.scenario, len(frames))
     print(json.dumps(result))

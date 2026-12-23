@@ -4,7 +4,6 @@ The videos are made here. Each frame carries its number as a grey square in the 
 right corner; the boxes of the tests stay above it.
 """
 
-import runpy
 import sys
 import types
 from collections.abc import Callable
@@ -15,9 +14,10 @@ import numpy as np
 import pytest
 import yaml
 
+import inference
+from config import DetectorConfig, read_config
 from tracking import Detections
 
-ROOT = Path(__file__).resolve().parents[1]
 SIZE = (128, 64)  # width, height
 FRAMES = 12
 FPS = 30
@@ -74,31 +74,35 @@ class Detector:
         )
 
 
+def _write_config(
+    folder: Path, tracker: str = "", save: bool = True, **files: str
+) -> str:
+    """Write a config file for the videos `in.mp4` and `out.mp4` of the folder."""
+    values = {
+        "input_video": str(folder / "in.mp4"),
+        "save_video": save,
+        "save_video_path": str(folder / "out.mp4"),
+        **files,
+    }
+    config = folder / "config.yaml"
+    config.write_text(
+        f"tracker: {{{tracker}}}\n"
+        "detector: {checkpoint_path: model.pth, config: model.py, score_thr: 0.4}\n"
+        + yaml.safe_dump(values)
+    )
+    return str(config)
+
+
 @pytest.fixture
-def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable:
+def program(tmp_path: Path) -> Callable:
     """Run the program on a video in `tmp_path`; return the frames it wrote."""
 
     def run(detector: Detector, tracker: str = "", save: bool = True) -> list:
-        source, out = tmp_path / "in.mp4", tmp_path / "out.mp4"
-        if not source.exists():
-            _make_video(source)
-        config = tmp_path / "config.yaml"
-        config.write_text(
-            f"tracker: {{{tracker}}}\n"
-            "detector: {checkpoint_path: x, config: x, score_thr: 0.4}\n"
-            + yaml.safe_dump(
-                {
-                    "input_video": str(source),
-                    "save_video": save,
-                    "save_video_path": str(out),
-                }
-            )
-        )
-        stub = types.ModuleType("detector")
-        stub.MmdetDetector = lambda **kwargs: detector
-        monkeypatch.setitem(sys.modules, "detector", stub)
-        monkeypatch.setattr(sys, "argv", ["inference.py", "--infer_cfg", str(config)])
-        runpy.run_path(str(ROOT / "inference.py"), run_name="__main__")
+        out = tmp_path / "out.mp4"
+        if not (tmp_path / "in.mp4").exists():
+            _make_video(tmp_path / "in.mp4")
+        config = read_config(_write_config(tmp_path, tracker, save))
+        inference.run(config, lambda section: detector)
         return _read_video(out) if out.exists() else []
 
     return run
@@ -184,3 +188,49 @@ def test_the_tracker_gets_the_settings_of_the_config(
     frames = program(Detector(moving), setting)
 
     assert sum(map(_has_a_drawing, frames)) == drawn
+
+
+def test_the_video_written_up_to_an_error_can_be_read(
+    program: Callable, tmp_path: Path
+) -> None:
+    def stops_at_frame_5(number: int) -> list:
+        if number == 5:
+            raise RuntimeError("the model failed")
+        return [CAR]
+
+    with pytest.raises(RuntimeError, match="the model failed") as failed:
+        program(Detector(stops_at_frame_5))
+
+    # the traceback keeps the frames of `run` alive, so only its blocks close the file
+    assert failed.traceback
+    assert [_number(frame) for frame in _read_video(tmp_path / "out.mp4")] == [
+        0,
+        1,
+        2,
+        3,
+        4,
+    ]
+
+
+def test_the_model_gets_the_detector_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = types.ModuleType("detector")
+    stub.MmdetDetector = lambda **settings: settings
+    monkeypatch.setitem(sys.modules, "detector", stub)
+
+    loaded = inference.load_detector(DetectorConfig("model.pth", "model.py", 0.25))
+
+    assert loaded == {
+        "checkpoint_path": "model.pth",
+        "model_config_path": "model.py",
+        "score_thr": 0.25,
+    }
+
+
+def test_the_command_line_names_the_config_file(tmp_path: Path) -> None:
+    """There is no input video, so the program stops before it loads the model."""
+    config = _write_config(tmp_path)
+
+    with pytest.raises(SystemExit, match="in.mp4: the frame rate reads as"):
+        inference.main(["--infer_cfg", config])
+
+    assert "detector" not in sys.modules
