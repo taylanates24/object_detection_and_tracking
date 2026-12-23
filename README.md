@@ -20,25 +20,43 @@ The resulting video:
 
 object_detection_and_tracking/
 ├── README.md
-├── configs /
+├── .github/workflows/ci.yml
+├── configs/
 │   ├── _base_/
-│   │    ├── schedules /
-│   │    │   └──schedule_1x.py
-│   │    └──default_runtime.py
+│   │    ├── schedules/
+│   │    │   └── schedule_1x.py
+│   │    └── default_runtime.py
 │   ├── yolox_s_8x8_300e_coco.py
 │   └── yolox_x_8x8_300e_coco.py
 ├── docker/
 │   └── Dockerfile
-├──tests /
-│   ├── test_process.py
-│   ├── test_tracker.py
-│   └── test_utils.py
+├── docs/
+│   └── baseline.md
+├── evaluation/
+│   ├── baseline.json
+│   ├── drops.py
+│   ├── metrics.py
+│   ├── replay.py
+│   ├── runner.py
+│   ├── scenes.py
+│   └── update.py
+├── scripts/
+│   └── bench_tracker.py
+├── tests/
+│   ├── golden/
+│   ├── regression/
+│   └── test_*.py
 ├── LICENSE
+├── constraints.txt
 ├── convert_tensorrt.py
 ├── detector.py
 ├── inference.py
 ├── inference.yaml
 ├── process.py
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+├── requirements-legacy.txt
 ├── tracker.py
 └── utils.py
 ```
@@ -51,6 +69,8 @@ To get started, follow these steps:
 ```
 git clone https://github.com/taylanates24/object_detection_and_tracking.git
 ```
+> **Note:** The Docker image is for the [`v0-legacy`](https://github.com/taylanates24/object_detection_and_tracking/tree/v0-legacy) tag only.
+
 2 - Build a docker image and create a container from docker image  (recommended)
 
 ```
@@ -118,6 +138,26 @@ If you want a more detailed explanation of Kalman Filter, TensorRT, SORT algorit
 Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose.
 
 The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core: `tracker.py`, `process.py` and `utils.py`.
+
+The title rule of the golden files also covers the accuracy baseline, `evaluation/baseline.json`.
+
+To run the checks locally, with Python 3.12:
+
+```bash
+pip install -r requirements-dev.txt -c constraints.txt
+pre-commit run --all-files   # lint, format and types
+coverage run -m pytest       # tests
+coverage report              # threshold of the tracker core
+```
+
+### Accuracy gate
+
+CI runs the tracker on small synthetic scenes and compares HOTA, IDF1 and MOTA with the recorded values. The scenes catch regressions; they do not measure accuracy on real video. Objects move on simple paths and the detector errors are random, so the scores cannot be compared with published benchmarks.
+
+- A test fails if a score is not the recorded one, higher or lower. `python -m evaluation.update` records the new values and prints them next to the old ones.
+- A pull request that records a lower score, in any scene, in the total or in the mean, needs a line `Accuracy drop: <reason>` in its description.
+
+The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
 ## Credits
 

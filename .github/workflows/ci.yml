@@ -51,17 +51,32 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: coverage report
 
-      - name: Golden files change only in fix, feat and test pull requests
+      - name: Golden files and accuracy baseline change only in fix, feat and test pull requests
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          if git diff --quiet HEAD^1 HEAD -- tests/golden/data; then
-            echo "No golden file changed."
+          recorded=(tests/golden/data evaluation/baseline.json)
+          if git diff --quiet HEAD^1 HEAD -- "${recorded[@]}"; then
+            echo "No golden file and no accuracy baseline changed."
           elif [[ "$TITLE" =~ ^(fix|feat|test)(\([^\)]*\))?!?: ]]; then
-            echo "Golden files changed; the title allows it."
+            echo "Golden files or the baseline changed; the title allows it."
           else
-            git diff --stat HEAD^1 HEAD -- tests/golden/data
-            echo "::error::Golden files changed, but the title is not fix, feat or test."
+            git diff --stat HEAD^1 HEAD -- "${recorded[@]}"
+            echo "::error::Golden files or the accuracy baseline changed, but the title is not fix, feat or test."
             exit 1
+          fi
+
+      - name: A lower accuracy needs a reason in the description
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # an assignment, so that the step fails if the base commit is missing
+          recorded=$(git ls-tree --name-only HEAD^1 evaluation/baseline.json)
+          if [[ -n "$recorded" ]]; then
+            git show HEAD^1:evaluation/baseline.json > "$RUNNER_TEMP/base-baseline.json"
+            python -m evaluation.drops "$RUNNER_TEMP/base-baseline.json" evaluation/baseline.json
+          else
+            echo "The base branch has no accuracy baseline."
           fi
