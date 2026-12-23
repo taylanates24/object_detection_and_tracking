@@ -3,8 +3,8 @@
     python -m tests.golden.update --scene long_loss
     python -m tests.golden.update --all
 
-It prints how many lines were added and removed in each file; explain those changes in the
-pull request.
+It prints how many lines were added and removed in each file; explain those changes
+in the pull request.
 """
 
 import argparse

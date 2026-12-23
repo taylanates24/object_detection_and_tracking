@@ -8,7 +8,7 @@ from tracker import Tracker
 from utils import calc_iou
 
 
-def process_unmatched_detections(
+def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     z_box: list[np.ndarray],
     unmatched_dets: np.ndarray,
     x_box: list[int],
@@ -54,7 +54,7 @@ def process_unmatched_detections(
         tmp_trk.score = score
 
 
-def process_matched_detections(
+def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     matched: np.ndarray,
     z_box: list,
     x_box: list[list[int]],
@@ -62,7 +62,9 @@ def process_matched_detections(
     labels: np.ndarray,
     scores: np.ndarray,
 ) -> None:
-    """Kalman Filter's prediction and update functions take place in this function. Each tracker comes with a detection.
+    """Run the Kalman prediction and update of every matched tracker.
+
+    Each tracker comes with a detection.
 
     Args:
         matched (np.ndarray): The array of matched trackers and detections.
@@ -97,7 +99,7 @@ def process_matched_detections(
 def process_unmatched_trackers(
     unmatched_trks: np.ndarray, x_box: list[list[int]], tracker_list: list[Callable]
 ) -> None:
-    """Checks the unmatched trackers state, predicts new location of objects and deletes the trackers if they exceed max_age.
+    """Checks the unmatched trackers state and predicts new location of objects.
 
     Args:
         unmatched_trks (np.ndarray): _description_
@@ -122,11 +124,14 @@ def assign_detections_to_trackers(
 
     Args:
         trackers (List[Callable]): List of tracker objects.
-        detections (List[np.ndarray]): The bounding boxes of detected objects in the frame.
-        iou_thr (float, optional): The IOU threshold. This is used to match two objects in consecutive frames. Defaults to 0.3.
+        detections (List[np.ndarray]): The bounding boxes of detected objects in
+            the frame.
+        iou_thr (float, optional): The IOU threshold. This is used to match
+            two objects in consecutive frames. Defaults to 0.3.
 
     Returns:
-        Tuple: The list of matched detection and trackers, unmatched detections and unmathced trackers.
+        Tuple: The list of matched detection and trackers, unmatched detections
+            and unmathced trackers.
     """
     IOU_mat = np.zeros((len(trackers), len(detections)), dtype=np.float32)
 

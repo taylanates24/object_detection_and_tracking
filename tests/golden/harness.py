@@ -82,14 +82,15 @@ def _draw_calls(inference: types.ModuleType) -> Iterator[list]:
 
 
 def _number(value: float) -> str:
-    """Write a whole number as `100` and keep every decimal of the others, as in `100.25`."""
+    """Write a whole number as `100`, others with every decimal, as in `100.25`."""
     value = float(value)
     return str(int(value)) if value.is_integer() else repr(value)
 
 
 def _track_line(frame: int, track) -> str:
     box = ",".join(_number(value) for value in track.box)
-    return f"T,{frame},{track.id},{box},{track.hits},{track.no_losses},{track.label},{track.score:.3f}"
+    state = f"{track.hits},{track.no_losses},{track.label},{track.score:.3f}"
+    return f"T,{frame},{track.id},{box},{state}"
 
 
 def _draw_line(frame: int, box: list, label: int, score: float) -> str:
@@ -100,7 +101,7 @@ def _draw_line(frame: int, box: list, label: int, score: float) -> str:
 def record(
     frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
 ) -> list[str]:
-    """Feed the frames to `process_frame` and return one line per track and drawing call."""
+    """Feed frames to `process_frame`; return a line per track and drawing call."""
     inference = _import_inference()
     detector = FakeDetector()
     tracks: list = []

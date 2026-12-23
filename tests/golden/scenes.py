@@ -89,7 +89,7 @@ def long_loss(frame: int) -> list[Detection]:
 
 
 def low_score(frame: int) -> list[Detection]:
-    """Scores near the detector threshold, gaps, a flickering class and isolated hits."""
+    """Scores near the detector threshold, gaps, class flicker and isolated hits."""
     boxes = [_box(100, 100 + 2.0 * frame, (80, 80), 3 if frame % 7 == 3 else 2, 0.95)]
     if frame % 3 != 2:
         boxes.append(

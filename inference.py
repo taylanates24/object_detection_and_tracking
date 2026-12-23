@@ -16,7 +16,7 @@ from process import (
 from utils import draw_boxes
 
 
-def process_frame(
+def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
     img: np.ndarray,
     detector: Detector,
     frame_count: int,
@@ -34,13 +34,17 @@ def process_frame(
         img (np.ndarray): Input image.
         detector (Detector): TensorRT detection module.
         frame_count (int): The current frame number.
-        max_age (int): A tracker will be deleted if there is no detection until the max_age.
-        min_hits (int): If a detection show up min_hits time, a tracker will be assignet to that detection.
+        max_age (int): A tracker will be deleted if there is no
+            detection until the max_age.
+        min_hits (int): If a detection show up min_hits time, a tracker
+            will be assignet to that detection.
         tracker_list (List): The list of tracker objects.
         track_id_list (deque): The list of tracker IDs.
         colors (List[Tuple[int]]): The colors of each classes in the dataset.
-        num_skip_frame (int): Number of frames which passes the detection, only goes to tracker.
-        iou_thr (float, optional): The threshold in which SORT algorithm uses to assign two object in two consecutive
+        num_skip_frame (int): Number of frames which passes the detection,
+            only goes to tracker.
+        iou_thr (float, optional): The threshold in which SORT algorithm uses to
+            assign two object in two consecutive
                 frames. Defaults to 0.3.
 
     Returns:

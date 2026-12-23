@@ -3,7 +3,7 @@ import numpy as np
 
 
 def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
-    """Calculates the intersection of union of given two bounding box arrays in a vectorized way.
+    """Calculate the intersection over union of two bounding box arrays, vectorized.
 
     Args:
         bboxes1 (np.ndarray): The first array of bounding boxes.
@@ -30,7 +30,7 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> float:
     return iou
 
 
-def draw_boxes(
+def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
     img: np.ndarray,
     box: list[int],
     thickness: int,
@@ -50,7 +50,8 @@ def draw_boxes(
         label (int): The label of the detected object.
         score (float): The confidence score of the detected object.
         colors (List[Tuple[int]]): Colors of each class in the dataset.
-        font (int, optional): Font of class names which will print on the image. Defaults to 1.
+        font (int, optional): Font of class names which will print on the
+            image. Defaults to 1.
 
     Returns:
         np.ndarray: The image with bounding boxes.
