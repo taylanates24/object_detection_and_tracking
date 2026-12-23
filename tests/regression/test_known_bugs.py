@@ -52,7 +52,6 @@ def test_track_older_than_max_age_is_not_revived() -> None:
     assert hits == ["0"]  # a new track, not the old one matched again
 
 
-@_known_bug("the state is truncated to int after every step")
 def test_slow_object_is_followed() -> None:
     tracker = Tracker()
     tracker.x_state = np.array([[100.0, 0.0] * 4]).T

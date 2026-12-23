@@ -28,7 +28,7 @@ class TestTracker(unittest.TestCase):
         self.tracker.prediction_and_update(z)
         self.assertEqual(len(self.tracker.x_state), 8)
         self.assertEqual(len(self.tracker.P), 8)
-        self.assertEqual(self.tracker.x_state.dtype, int)
+        self.assertEqual(self.tracker.x_state.dtype, float)
 
     def test_predict_only(self):
 
@@ -40,7 +40,7 @@ class TestTracker(unittest.TestCase):
 
         self.assertEqual(len(self.tracker.x_state), 8)
         self.assertEqual(len(self.tracker.P), 8)
-        self.assertEqual(self.tracker.x_state.dtype, int)
+        self.assertEqual(self.tracker.x_state.dtype, float)
 
     def init_state(self):
 
