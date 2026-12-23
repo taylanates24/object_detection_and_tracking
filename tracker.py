@@ -55,7 +55,9 @@ class Tracker:
         self.x_state: np.ndarray = np.empty(0) if x_state is None else x_state
         self.dt = dt
 
-        if F is None:
+        if F is not None:
+            self.F = F
+        else:
             self.F = np.array(
                 [
                     [1, self.dt, 0, 0, 0, 0, 0, 0],
@@ -69,7 +71,9 @@ class Tracker:
                 ]
             )
 
-        if H is None:
+        if H is not None:
+            self.H = H
+        else:
             self.H = np.array(
                 [
                     [1, 0, 0, 0, 0, 0, 0, 0],
@@ -82,7 +86,9 @@ class Tracker:
         self.L = L
         self.P = np.diag(self.L * np.ones(8))
 
-        if Q_comp_mat is None:
+        if Q_comp_mat is not None:
+            self.Q_comp_mat = Q_comp_mat
+        else:
             self.Q_comp_mat = np.array(
                 [[self.dt**4 / 4.0, self.dt**3 / 2.0], [self.dt**3 / 2.0, self.dt**2]]
             )
