@@ -5,31 +5,14 @@ python inference.py --infer_cfg inference.yaml
 
 import argparse
 import time
-from collections.abc import Callable
-from typing import Any, NamedTuple, Protocol
+from typing import Protocol
 
 import cv2
 import numpy as np
-import yaml
 
-from tracking import Detections, Tracker, TrackerConfig, Tracks
+from config import DetectorConfig, read_config
+from tracking import Detections, Tracker, Tracks
 from utils import draw_boxes
-
-KEEP_LOST = 0.1  # seconds for which a lost box is drawn, if the config does not say
-SECONDS = "a number of seconds, 0 or more"
-# for every key of the `tracker` section: its types, its range and the range in words
-RULES: dict[str, tuple[tuple[type, ...], Callable[[Any], bool], str]] = {
-    "iou_threshold": (
-        (int, float),
-        lambda x: 0 < x <= 1,
-        "a number above 0, at most 1",
-    ),
-    "min_hits": ((int,), lambda x: x >= 1, "a whole number, 1 or more"),
-    "max_age": ((int, float), lambda x: 0 <= x < np.inf, SECONDS),
-    "keep_lost": ((int, float), lambda x: 0 <= x < np.inf, SECONDS),
-    "skip_frame": ((int,), lambda x: x >= 0, "a whole number of frames, 0 or more"),
-}
-KEYS = tuple(RULES)
 
 
 class Detector(Protocol):
@@ -41,67 +24,15 @@ class Detector(Protocol):
         """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
 
 
-def load_detector(section: dict) -> Detector:
+def load_detector(config: DetectorConfig) -> Detector:
     """Load the model of the `detector` section; only this needs its packages."""
     from detector import MmdetDetector
 
     return MmdetDetector(
-        checkpoint_path=section["checkpoint_path"],
-        model_config_path=section["config"],
-        score_thr=section["score_thr"],
+        checkpoint_path=config.checkpoint_path,
+        model_config_path=config.config,
+        score_thr=config.score_thr,
     )
-
-
-class Settings(NamedTuple):
-    """The `tracker` section of the config file."""
-
-    tracker: TrackerConfig
-    keep_lost: float  # seconds
-    skip_frame: int  # frames without detection after each one with it
-
-    def detects_on(self, number: int) -> bool:
-        """Whether the detector runs on the frame with this number."""
-        return number % (self.skip_frame + 1) == 0
-
-
-def _check_values(section: dict, path: str) -> None:
-    """Stop at a value of the wrong type or outside its range."""
-    for key, value in section.items():
-        kinds, allows, expected = RULES[key]
-        # True is an int to Python, but `max_age: yes` is a mistake
-        if isinstance(value, bool) or not isinstance(value, kinds) or not allows(value):
-            raise SystemExit(
-                f"{path}: tracker key {key} is {value!r}; it must be {expected}."
-            )
-
-
-def read_settings(section: dict, path: str) -> Settings:
-    """Check the `tracker` section; a key that is not given keeps its default.
-
-    A key that is not known stops the program, and so does a value that makes no
-    sense. So does a config of the first tracker, because the same names now count in
-    other units.
-    """
-    if "iou_thr" in section:
-        raise SystemExit(
-            f"{path}: this is a config of the first tracker. Rename iou_thr to "
-            "iou_threshold (overlap, default 0.2). The units changed too: max_age is "
-            "now in seconds, not frames (default 1.0), and min_hits counts the first "
-            "detection (default 2). keep_lost (seconds, default 0.1) is new; "
-            "skip_frame is still in frames."
-        )
-    unknown = [str(key) for key in section if key not in KEYS]
-    if unknown:
-        raise SystemExit(
-            f"{path}: unknown tracker key {', '.join(unknown)}. The keys are "
-            "iou_threshold (overlap), min_hits (detections), max_age (seconds), "
-            "keep_lost (seconds) and skip_frame (frames)."
-        )
-    _check_values(section, path)
-    values = dict(section)
-    keep_lost = values.pop("keep_lost", KEEP_LOST)
-    skip_frame = values.pop("skip_frame", 0)
-    return Settings(TrackerConfig(**values), keep_lost, skip_frame)
 
 
 def frame_time(cap: cv2.VideoCapture, path: str) -> float:
@@ -154,14 +85,11 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    opt = args.infer_cfg
-    with open(opt) as config:
-        opt = yaml.safe_load(config)
+    config = read_config(args.infer_cfg)
+    settings = config.tracking
 
-    settings = read_settings(opt["tracker"], args.infer_cfg)
-
-    cap = cv2.VideoCapture(opt["input_video"])
-    dt = frame_time(cap, opt["input_video"])
+    cap = cv2.VideoCapture(config.input_video)
+    dt = frame_time(cap, config.input_video)
 
     colors = [
         (255, 255, 0),
@@ -176,17 +104,14 @@ if __name__ == "__main__":
         (255, 0, 255),
     ]
 
-    detector = load_detector(opt["detector"])
+    detector = load_detector(config.detector)
 
-    save_video = opt["save_video"]
-    save_video_path = opt["save_video_path"]
-
-    if save_video:
+    if config.output_video is not None:
         frame_width = int(cap.get(3))
         frame_height = int(cap.get(4))
         size = (frame_width, frame_height)
         result = cv2.VideoWriter(
-            save_video_path, cv2.VideoWriter_fourcc(*"mp4v"), 30, size
+            config.output_video, cv2.VideoWriter_fourcc(*"mp4v"), 30, size
         )
 
     tracker = Tracker(settings.tracker)
@@ -205,10 +130,10 @@ if __name__ == "__main__":
         print("process time: ", 1000 * (end - st))
         frame_count += 1
 
-        if save_video:
+        if config.output_video is not None:
             result.write(frame)
 
     cap.release()
 
-    if save_video:
+    if config.output_video is not None:
         result.release()
