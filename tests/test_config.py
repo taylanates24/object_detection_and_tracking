@@ -136,3 +136,105 @@ def test_a_value_that_makes_no_sense_is_refused(
 )
 def test_the_ends_of_the_ranges_are_accepted(key: str, value: int) -> None:
     read_settings({key: value}, "x.yaml")
+
+
+def _refused(folder: Path, values: object) -> str:
+    """Return the message with which this config file is refused."""
+    path = _write(folder, values)
+    with pytest.raises(SystemExit) as refused:
+        read_config(path)
+    message = str(refused.value)
+    assert message.startswith(f"{path}: ")
+    return message.removeprefix(f"{path}: ")
+
+
+def _without(values: dict, key: str) -> dict:
+    return {name: value for name, value in values.items() if name != key}
+
+
+def test_a_misspelled_key_is_refused(tmp_path: Path) -> None:
+    values = {**_without(FILE, "save_video"), "save_vide": True}
+
+    message = _refused(tmp_path, values)
+
+    assert message.startswith("unknown key save_vide. The keys are tracker, ")
+
+
+@pytest.mark.parametrize("key", sorted(FILE))
+def test_every_key_of_the_file_is_needed(tmp_path: Path, key: str) -> None:
+    assert _refused(tmp_path, _without(FILE, key)) == f"key {key} is missing."
+
+
+@pytest.mark.parametrize("key", sorted(FILE["detector"]))
+def test_every_key_of_the_detector_is_needed(tmp_path: Path, key: str) -> None:
+    values = {**FILE, "detector": _without(FILE["detector"], key)}
+
+    assert _refused(tmp_path, values) == f"detector key {key} is missing."
+
+
+def test_a_key_that_the_detector_does_not_have_is_refused(tmp_path: Path) -> None:
+    values = {**FILE, "detector": {**FILE["detector"], "device": "cpu"}}
+
+    assert _refused(tmp_path, values).startswith("unknown detector key device.")
+
+
+@pytest.mark.parametrize(
+    "key, value, expected",
+    [
+        ("save_video", "no", "true or false"),
+        ("save_video", 0, "true or false"),
+        ("save_video_path", None, "a path"),
+        ("input_video", "", "a path"),
+        ("input_video", 5, "a path"),
+    ],
+)
+def test_a_value_of_the_wrong_kind_is_refused(
+    tmp_path: Path, key: str, value: object, expected: str
+) -> None:
+    message = _refused(tmp_path, {**FILE, key: value})
+
+    assert message == f"key {key} is {value!r}; it must be {expected}."
+
+
+@pytest.mark.parametrize(
+    "key, value, expected",
+    [
+        ("score_thr", "0.4", "a number from 0 to 1"),
+        ("score_thr", 1.5, "a number from 0 to 1"),
+        ("score_thr", -0.1, "a number from 0 to 1"),
+        ("score_thr", True, "a number from 0 to 1"),
+        ("checkpoint_path", None, "a path"),
+        ("config", ["a.py"], "a path"),
+    ],
+)
+def test_a_detector_value_of_the_wrong_kind_is_refused(
+    tmp_path: Path, key: str, value: object, expected: str
+) -> None:
+    values = {**FILE, "detector": {**FILE["detector"], key: value}}
+
+    message = _refused(tmp_path, values)
+
+    assert message == f"detector key {key} is {value!r}; it must be {expected}."
+
+
+@pytest.mark.parametrize("section", ["tracker", "detector"])
+def test_a_section_without_keys_and_values_is_refused(
+    tmp_path: Path, section: str
+) -> None:
+    message = _refused(tmp_path, {**FILE, section: None})
+
+    assert message == f"{section} must be a list of keys and values."
+
+
+@pytest.mark.parametrize("content", [None, "a text", [1, 2]])
+def test_a_file_without_keys_and_values_is_refused(
+    tmp_path: Path, content: object
+) -> None:
+    assert _refused(tmp_path, content) == "the file must be a list of keys and values."
+
+
+def test_the_config_of_the_repository_is_accepted() -> None:
+    config = read_config(str(ROOT / "inference.yaml"))
+
+    # taken from the folder the program is run in, not from a fixed one
+    assert not Path(config.input_video).is_absolute()

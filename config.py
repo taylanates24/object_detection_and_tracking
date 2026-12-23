@@ -10,8 +10,10 @@ from tracking import TrackerConfig
 
 KEEP_LOST = 0.1  # seconds for which a lost box is drawn, if the config does not say
 SECONDS = "a number of seconds, 0 or more"
-# for every key of the `tracker` section: its types, its range and the range in words
-RULES: dict[str, tuple[tuple[type, ...], Callable[[Any], bool], str]] = {
+# for every key of a section: its types, its range and the range in words
+Rule = tuple[tuple[type, ...], Callable[[Any], bool], str]
+Rules = dict[str, Rule]
+RULES: Rules = {  # of `tracker`; every key may be left out
     "iou_threshold": (
         (int, float),
         lambda x: 0 < x <= 1,
@@ -23,6 +25,18 @@ RULES: dict[str, tuple[tuple[type, ...], Callable[[Any], bool], str]] = {
     "skip_frame": ((int,), lambda x: x >= 0, "a whole number of frames, 0 or more"),
 }
 KEYS = tuple(RULES)
+A_PATH: Rule = ((str,), lambda x: x != "", "a path")
+DETECTOR_RULES: Rules = {
+    "checkpoint_path": A_PATH,
+    "config": A_PATH,
+    "score_thr": ((int, float), lambda x: 0 <= x <= 1, "a number from 0 to 1"),
+}
+SECTIONS = ("tracker", "detector")
+FILE_RULES: Rules = {  # of the file itself, apart from its sections
+    "input_video": A_PATH,
+    "save_video": ((bool,), lambda x: True, "true or false"),
+    "save_video_path": A_PATH,
+}
 
 
 class Settings(NamedTuple):
@@ -37,15 +51,38 @@ class Settings(NamedTuple):
         return number % (self.skip_frame + 1) == 0
 
 
-def _check_values(section: dict[str, Any], path: str) -> None:
+def _check_mapping(section: object, name: str, path: str) -> dict[str, Any]:
+    """Stop unless the section holds keys and values."""
+    if not isinstance(section, dict):
+        raise SystemExit(f"{path}: {name} must be a list of keys and values.")
+    return section
+
+
+def _check_values(values: dict[str, Any], rules: Rules, where: str, path: str) -> None:
     """Stop at a value of the wrong type or outside its range."""
-    for key, value in section.items():
-        kinds, allows, expected = RULES[key]
+    for key, value in values.items():
+        kinds, allows, expected = rules[key]
         # True is an int to Python, but `max_age: yes` is a mistake
-        if isinstance(value, bool) or not isinstance(value, kinds) or not allows(value):
+        wrong_bool = isinstance(value, bool) and bool not in kinds
+        if wrong_bool or not isinstance(value, kinds) or not allows(value):
             raise SystemExit(
-                f"{path}: tracker key {key} is {value!r}; it must be {expected}."
+                f"{path}: {where}key {key} is {value!r}; it must be {expected}."
             )
+
+
+def _check_keys(
+    values: dict[str, Any], needed: tuple[str, ...], where: str, path: str
+) -> None:
+    """Stop unless the keys are exactly the needed ones."""
+    unknown = [str(key) for key in values if key not in needed]
+    if unknown:
+        raise SystemExit(
+            f"{path}: unknown {where}key {', '.join(unknown)}. The keys are "
+            f"{', '.join(needed)}."
+        )
+    for key in needed:
+        if key not in values:
+            raise SystemExit(f"{path}: {where}key {key} is missing.")
 
 
 def read_settings(section: dict[str, Any], path: str) -> Settings:
@@ -55,6 +92,7 @@ def read_settings(section: dict[str, Any], path: str) -> Settings:
     sense. So does a config of the first tracker, because the same names now count in
     other units.
     """
+    section = _check_mapping(section, "tracker", path)
     if "iou_thr" in section:
         raise SystemExit(
             f"{path}: this is a config of the first tracker. Rename iou_thr to "
@@ -70,7 +108,7 @@ def read_settings(section: dict[str, Any], path: str) -> Settings:
             "iou_threshold (overlap), min_hits (detections), max_age (seconds), "
             "keep_lost (seconds) and skip_frame (frames)."
         )
-    _check_values(section, path)
+    _check_values(section, RULES, "tracker ", path)
     values = dict(section)
     keep_lost = values.pop("keep_lost", KEEP_LOST)
     skip_frame = values.pop("skip_frame", 0)
@@ -94,16 +132,26 @@ class Config(NamedTuple):
     output_video: str | None  # None: no video is written
 
 
+def _read_detector(section: object, path: str) -> DetectorConfig:
+    """Check the `detector` section."""
+    values = _check_mapping(section, "detector", path)
+    _check_keys(values, tuple(DETECTOR_RULES), "detector ", path)
+    _check_values(values, DETECTOR_RULES, "detector ", path)
+    return DetectorConfig(**values)
+
+
 def read_config(path: str) -> Config:
-    """Read a config file."""
+    """Read and check a config file.
+
+    Every key but those of `tracker` must be there, and no other one.
+    """
     with open(path) as file:
-        values = yaml.safe_load(file)
-    detector, output = values["detector"], values["save_video_path"]
+        values = _check_mapping(yaml.safe_load(file), "the file", path)
+    _check_keys(values, SECTIONS + tuple(FILE_RULES), "", path)
+    _check_values({key: values[key] for key in FILE_RULES}, FILE_RULES, "", path)
     return Config(
         tracking=read_settings(values["tracker"], path),
-        detector=DetectorConfig(
-            detector["checkpoint_path"], detector["config"], detector["score_thr"]
-        ),
+        detector=_read_detector(values["detector"], path),
         input_video=values["input_video"],
-        output_video=output if values["save_video"] else None,
+        output_video=values["save_video_path"] if values["save_video"] else None,
     )
