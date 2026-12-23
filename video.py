@@ -9,8 +9,6 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-OUTPUT_FPS = 30  # of every video that is written
-
 
 def frame_rate(capture: cv2.VideoCapture, path: str) -> float:
     """Return the frames per second; stop if the video does not tell."""
@@ -87,18 +85,22 @@ def check_output(path: str | None, source: str) -> None:
 
 @contextmanager
 def open_output(path: str | None, video: Video) -> Iterator[Output]:
-    """Open an mp4 file of the size of `video`; without a path nothing is written.
+    """Open an mp4 file with the frame rate and size of `video`.
 
-    The file is complete once the block is left, also after an error.
+    Without a path nothing is written. The file is complete once the block is left,
+    also after an error.
     """
     if path is None:
         yield Output(None)
         return
     code = cv2.VideoWriter.fourcc(*"mp4v")
-    writer = cv2.VideoWriter(path, code, OUTPUT_FPS, video.size)
+    writer = cv2.VideoWriter(path, code, video.fps, video.size)
     try:
         if not writer.isOpened():
-            raise SystemExit(f"{path}: cannot be written as a video. Is it an .mp4?")
+            raise SystemExit(
+                f"{path}: cannot be written as a video at {video.fps:g} frames per "
+                "second. Is it an .mp4?"
+            )
         yield Output(writer)
     finally:
         writer.release()
