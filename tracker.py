@@ -4,34 +4,38 @@ from scipy.linalg import block_diag, inv
 
 
 class Tracker:
+    F: np.ndarray
+    H: np.ndarray
+    Q_comp_mat: np.ndarray
+
     def __init__(  # noqa: PLR0913 -- becomes a config object in the rewrite
         self,
         id: int = 0,
         box: list[int] | None = None,
         hits: int = 0,
         no_losses: int = 0,
-        label: int = None,
-        score: float = None,
-        x_state: list | None = None,
+        label: int | None = None,
+        score: float | None = None,
+        x_state: np.ndarray | None = None,
         dt: float = 1.0,
-        F: np.ndarray = None,
-        H: np.ndarray = None,
+        F: np.ndarray | None = None,
+        H: np.ndarray | None = None,
         L: float = 10.0,
-        Q_comp_mat: np.ndarray = None,
+        Q_comp_mat: np.ndarray | None = None,
         R_scalar: float = 1.0,
-    ):
+    ) -> None:
         """The Kalman Filter class.
 
         Args:
             id (int, optional): ID of tracker object. Defaults to 0.
-            box (List[int], optional): Bounding box of tracker object. Defaults to [].
+            box (list[int], optional): Bounding box of tracker object. Defaults to [].
             hits (int, optional): The number of showing up of a tracker. Defaults to 0.
             no_losses (int, optional): The number of show up of a tracker
                 without a matched detection box. Defaults to 0.
             label (int, optional): Label of the tracked object. Defaults to None.
             score (float, optional): Confidence score of tracker object.
                 Defaults to None.
-            x_state (List, optional): The x state. Defaults to None.
+            x_state (np.ndarray, optional): The x state. Defaults to None.
             dt (float, optional): Time step. Defaults to 1.0.
             F (np.ndarray, optional): The process matrix. Defaults to None.
             H (np.ndarray, optional): The measurement matrix. Defaults to None.
@@ -42,13 +46,13 @@ class Tracker:
                 Defaults to 1.0.
         """
         self.id = id
-        self.box = [] if box is None else box
+        self.box: list[int] = [] if box is None else box
         self.hits = hits
         self.no_losses = no_losses
         self.label = label
         self.score = score
 
-        self.x_state = [] if x_state is None else x_state
+        self.x_state: np.ndarray = np.empty(0) if x_state is None else x_state
         self.dt = dt
 
         if F is None:
@@ -91,17 +95,17 @@ class Tracker:
         self.R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
         self.R = np.diag(self.R_diag_array)
 
-    def update_R(self):
+    def update_R(self) -> None:
         """Updates the measurement covariance, R."""
 
         R_diag_array = self.R_scaler * np.array([self.L, self.L, self.L, self.L])
         self.R = np.diag(R_diag_array)
 
-    def prediction_and_update(self, z: list[int]):
+    def prediction_and_update(self, z: np.ndarray) -> None:
         """Implements prediction and update phases of the Kalman Filter.
 
         Args:
-            z (List[int]): The bounding box comes from the detector.
+            z (np.ndarray): The bounding box comes from the detector.
         """
 
         self.x_state = dot(self.F, self.x_state)
@@ -114,7 +118,7 @@ class Tracker:
         self.P = self.P - dot(K, self.H).dot(self.P)
         self.x_state = self.x_state.astype(int)
 
-    def predict_only(self):
+    def predict_only(self) -> None:
         """Implements the prediction phase of the Kalman Filter."""
 
         self.x_state = dot(self.F, self.x_state)

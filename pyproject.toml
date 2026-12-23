@@ -39,3 +39,13 @@ omit = [
 show_missing = true
 fail_under = 90
 include = ["tracker.py", "process.py", "utils.py"]
+
+[tool.mypy]
+files = ["tracker.py", "process.py", "utils.py"]
+python_version = "3.12"
+strict = true
+
+# scipy ships without type information.
+[[tool.mypy.overrides]]
+module = "scipy.*"
+ignore_missing_imports = true
