@@ -114,6 +114,17 @@ def process_unmatched_trackers(
         x_box[trk_idx] = x_state
 
 
+def _similar_height(
+    trackers: list[list[int]], detections: list[np.ndarray]
+) -> np.ndarray:
+    """Tell which pairs differ by less than 12% in height."""
+    boxes, others = np.array(trackers, float), np.array(detections, float)
+    height = (boxes[:, 2] - boxes[:, 0])[:, None]
+    other = np.maximum(others[:, 2] - others[:, 0], 1)[None]
+    similar: np.ndarray = np.abs(height / other - 1) < 0.12
+    return similar
+
+
 def assign_detections_to_trackers(
     trackers: list[list[int]], detections: list[np.ndarray], iou_thr: float = 0.3
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -134,6 +145,7 @@ def assign_detections_to_trackers(
 
     if len(trackers) and len(detections):
         IOU_mat = calc_iou(np.array(trackers), np.array(detections))
+        IOU_mat = np.where(_similar_height(trackers, detections), IOU_mat, 0)
 
     matched_idx = np.stack(linear_sum_assignment(-IOU_mat), axis=1)
 
