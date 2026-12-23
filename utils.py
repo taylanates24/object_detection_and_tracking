@@ -1,5 +1,3 @@
-import os
-
 import cv2
 import numpy as np
 
@@ -29,7 +27,7 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> np.ndarray:
 
     iou: np.ndarray = interArea / (boxAArea + np.transpose(boxBArea) - interArea)
 
-    return iou
+    return  iou
 
 
 def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
