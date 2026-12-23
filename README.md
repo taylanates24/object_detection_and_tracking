@@ -22,6 +22,7 @@ object_detection_and_tracking/
 ├── README.md
 ├── .github/workflows/ci.yml
 ├── configs/
+│   ├── LICENSE
 │   ├── _base_/
 │   │    ├── schedules/
 │   │    │   └── schedule_1x.py
@@ -54,18 +55,18 @@ object_detection_and_tracking/
 │   ├── matching.py
 │   └── tracker.py
 ├── LICENSE
-├── config.py
+├── config.py            # reads and checks inference.yaml
 ├── constraints.txt
 ├── convert_tensorrt.py
-├── detector.py
-├── drawing.py
-├── inference.py
+├── detector.py          # the TensorRT model of YOLOX
+├── drawing.py           # boxes, track ids and texts
+├── inference.py         # the program: detect, track and draw frame by frame
 ├── inference.yaml
 ├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── requirements-legacy.txt
-└── video.py
+└── video.py             # reads and writes video files
 ```
 
 ## Getting Started
@@ -103,7 +104,7 @@ python3 convert_tensorrt.py --config configs/yolox_x_8x8_300e_coco.py --checkpoi
 
 ```
 
-6 - Modify the configuration file inference.yaml to match your hyperparameters and input paths.
+6 - Modify the configuration file inference.yaml to match your hyperparameters and input paths. A relative path is taken from the folder you run the program in.
 
 
 7 - Start inference by running the following code :
@@ -111,6 +112,40 @@ python3 convert_tensorrt.py --config configs/yolox_x_8x8_300e_coco.py --checkpoi
 ```
 python3 inference.py --infer_cfg inference.yaml
 ```
+
+## The program
+
+`inference.py` reads `inference.yaml`, detects and tracks the objects of the input video and, with `save_video: true`, writes a video of the same size and frame rate. Every box is drawn with its class, the id of its track and its score; the colour follows the id, so an object that changes its id changes its colour (ten colours, then they start over). Sound is not copied.
+
+The program stops with a message before it loads the model if a key of the config file is unknown, missing or of the wrong type, if the input video cannot be opened, or if the output could not be written: the folder is not there, there is no right to write, or the output is the input video. At the end it logs how many frames it read and the mean time to detect, track and draw one, and it warns about detections that the tracker could not use and about a video that ended before the number of frames its header states.
+
+### Using your own detector
+
+A detector is anything with the names of its classes and a `detect` method, the `Detector` protocol of `inference.py`. `run` calls the function you give it with the `detector` section of the config file, once the files are checked. This example finds nothing; replace the body of `detect` with your model:
+
+```python
+import numpy as np
+
+from config import read_config
+from inference import run
+from tracking import Detections
+
+
+class MyDetector:
+    class_names: tuple[str, ...] = ("person", "car")  # the name of every label
+
+    def detect(self, image: np.ndarray) -> Detections:
+        # image: one frame as OpenCV reads it, height x width x 3, blue first
+        boxes = np.zeros((0, 4))  # y1, x1, y2, x2 in pixels
+        scores = np.zeros(0)  # leave out what is below your threshold
+        labels = np.zeros(0, dtype=int)  # indices into class_names
+        return Detections(boxes, scores, labels)
+
+
+run(read_config("inference.yaml"), lambda section: MyDetector())
+```
+
+The three keys of the `detector` section must be in the file even if your detector does not use them.
 
 ## The Algorithm
 
