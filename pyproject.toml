@@ -41,7 +41,7 @@ fail_under = 90
 include = ["tracker.py", "process.py", "utils.py"]
 
 [tool.mypy]
-files = ["tracker.py", "process.py", "utils.py"]
+files = ["tracker.py", "process.py", "utils.py", "evaluation/metrics.py"]
 python_version = "3.12"
 strict = true
 
