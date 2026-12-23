@@ -62,9 +62,9 @@ Neither is part of the totals.
 
 Measured later than the other numbers, with the code that was added for it.
 `inference.process_frame` of the tag runs on the 13 synthetic scenes of
-`evaluation/scenes.py`; the scores are those of the boxes it draws. The settings are
-those of `inference.yaml`. The scenes catch regressions, they do not measure accuracy
-on real video.
+`evaluation/scenes.py`; the scores are those of the boxes it draws. The tracker
+settings are those of the tag's `inference.yaml`. The scenes catch regressions, they do
+not measure accuracy on real video.
 
 ```bash
 git archive v0-legacy | tar -x -C <tree>

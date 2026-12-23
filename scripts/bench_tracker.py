@@ -1,8 +1,9 @@
 """Benchmark the tracker part of the pipeline on synthetic detections, on CPU.
 
 The detector is replaced by a replay of pre-generated boxes, so the timings cover
-`inference.process_frame` only: matching, Kalman filtering, track bookkeeping and,
-optionally, drawing.
+the tracker only: matching, Kalman filtering, track bookkeeping and, optionally,
+drawing. Of a tree whose `process_frame` takes a tracker, that function, the choice
+of the tracks to show and `draw_tracks` are timed; of an older tree, `process_frame`.
 
 Scenarios:
     A: the same 10 objects stay visible in every frame.
@@ -36,6 +37,7 @@ import numpy as np
 
 SEED = 0
 FRAMES = 600
+FPS = 30  # of the replayed frames, for a tracker that counts in seconds
 LANES = 10
 LIFETIME = 50
 LANE_STAGGER = 5
@@ -214,6 +216,35 @@ def id_argument(inference: types.ModuleType) -> dict[str, Any]:
     return {"track_ids": itertools.count()}
 
 
+def takes_tracker(inference: types.ModuleType) -> bool:
+    """Whether `process_frame` returns the tracks of a tracker that it is given."""
+    return "tracker" in inspect.signature(inference.process_frame).parameters
+
+
+def replay_tracks(
+    inference: types.ModuleType, frames: list[tuple], cfg: dict
+) -> dict[str, Any]:
+    """Run a tree whose `process_frame` takes a tracker, and time each frame."""
+    settings = inference.read_settings(cfg, "inference.yaml")
+    tracker = inference.Tracker(settings.tracker)
+    detector = ReplayDetector(frames)
+    blank = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
+    durations = []
+    seen: set[int] = set()
+    for index in range(len(frames)):
+        detector.index = index
+        image = blank.copy()
+        start = time.perf_counter_ns()
+        found_by = detector if settings.detects_on(index) else None
+        tracks = inference.process_frame(image, found_by, tracker, 1 / FPS)
+        shown = tracks.visible(settings.keep_lost)
+        inference.draw_tracks(image, shown, CLASS_NAMES, COLORS)
+        durations.append(time.perf_counter_ns() - start)
+        seen.update(tracks.ids.tolist())
+    alive = len(tracks.ids)
+    return {"ns": durations, "tracks_total": len(seen), "tracks_alive": alive}
+
+
 def replay(inference: types.ModuleType, frames: list[tuple], cfg: dict) -> dict:
     """Run `process_frame` over all frames and time each call."""
     detector = ReplayDetector(frames)
@@ -254,7 +285,8 @@ def worker(args: argparse.Namespace) -> None:
     if not args.draw:
         inference.draw_boxes = keep_image
     frames = load_frames(args.data, args.scenario)[: args.frames]
-    result = replay(inference, frames, tracker_settings(repo))
+    run_frames = replay_tracks if takes_tracker(inference) else replay
+    result = run_frames(inference, frames, tracker_settings(repo))
     result["objects_total"] = count_objects(args.scenario, len(frames))
     print(json.dumps(result))
 
@@ -335,9 +367,10 @@ def run(args: argparse.Namespace) -> None:
     """Measure every scenario with drawing off and on."""
     os.sched_setaffinity(0, {args.cpu})
     args.repo = args.repo.resolve()
-    seen = objects_before_first_death(tracker_settings(args.repo)["max_age"])
-    if seen >= ID_POOL:
-        raise SystemExit(f"scenario B needs {seen} IDs before any is returned")
+    if not (args.repo / "tracking").is_dir():  # `v0-legacy` has a pool of ids
+        seen = objects_before_first_death(tracker_settings(args.repo)["max_age"])
+        if seen >= ID_POOL:
+            raise SystemExit(f"scenario B needs {seen} IDs before any is returned")
     data = np.load(args.data)
     report = {
         "environment": environment(args),

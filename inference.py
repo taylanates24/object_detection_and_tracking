@@ -1,119 +1,133 @@
+"""Detect and track the objects of a video.
+
+python inference.py --infer_cfg inference.yaml
+"""
+
 import argparse
-import itertools
 import time
-from collections.abc import Iterator
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
 import yaml
 
 from detector import Detector
-from process import (
-    assign_detections_to_trackers,
-    drop_boxes_that_are_not_finite,
-    process_matched_detections,
-    process_unmatched_detections,
-    process_unmatched_trackers,
-)
+from tracking import Detections, Tracker, TrackerConfig, Tracks
 from utils import draw_boxes
 
+KEEP_LOST = 0.1  # seconds for which a lost box is drawn, if the config does not say
+SECONDS = "a number of seconds, 0 or more"
+# for every key of the `tracker` section: its types, its range and the range in words
+RULES: dict[str, tuple[tuple[type, ...], Callable[[Any], bool], str]] = {
+    "iou_threshold": (
+        (int, float),
+        lambda x: 0 < x <= 1,
+        "a number above 0, at most 1",
+    ),
+    "min_hits": ((int,), lambda x: x >= 1, "a whole number, 1 or more"),
+    "max_age": ((int, float), lambda x: 0 <= x < np.inf, SECONDS),
+    "keep_lost": ((int, float), lambda x: 0 <= x < np.inf, SECONDS),
+    "skip_frame": ((int,), lambda x: x >= 0, "a whole number of frames, 0 or more"),
+}
+KEYS = tuple(RULES)
 
-def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
-    img: np.ndarray,
-    detector: Detector,
-    frame_count: int,
-    max_age: int,
-    min_hits: int,
-    tracker_list: list,
-    track_ids: Iterator[int],
-    colors: list[tuple[int]],
-    num_skip_frame: int,
-    iou_thr: float = 0.3,
-) -> np.ndarray:
-    """The function which processes the frame, detects the objects and tracks them.
 
-    Args:
-        img (np.ndarray): Input image.
-        detector (Detector): TensorRT detection module.
-        frame_count (int): The current frame number.
-        max_age (int): A tracker will be deleted if there is no
-            detection until the max_age.
-        min_hits (int): If a detection show up min_hits time, a tracker
-            will be assignet to that detection.
-        tracker_list (List): The list of tracker objects.
-        track_ids (Iterator[int]): Gives the ID of every new track.
-        colors (List[Tuple[int]]): The colors of each classes in the dataset.
-        num_skip_frame (int): Number of frames which passes the detection,
-            only goes to tracker.
-        iou_thr (float, optional): The threshold in which SORT algorithm uses to
-            assign two object in two consecutive
-                frames. Defaults to 0.3.
+class Settings(NamedTuple):
+    """The `tracker` section of the config file."""
 
-    Returns:
-        np.ndarray: The image with tracker bounding boxes.
-    """
+    tracker: TrackerConfig
+    keep_lost: float  # seconds
+    skip_frame: int  # frames without detection after each one with it
 
-    if frame_count % (num_skip_frame + 1) == 0:
-        z_box, labels, scores = drop_boxes_that_are_not_finite(
-            *detector.detect_image(img)
-        )
+    def detects_on(self, number: int) -> bool:
+        """Whether the detector runs on the frame with this number."""
+        return number % (self.skip_frame + 1) == 0
 
-    else:
-        z_box, labels, scores = [], [], []
 
-    x_box = []
-
-    if len(tracker_list) > 0:
-        for trk in tracker_list:
-            x_box.append(trk.box)
-
-    matched, unmatched_dets, unmatched_trks = assign_detections_to_trackers(
-        x_box, z_box, iou_thr=iou_thr
-    )
-
-    if matched.size > 0:
-        process_matched_detections(matched, z_box, x_box, tracker_list, labels, scores)
-
-    if len(unmatched_dets) > 0:
-        process_unmatched_detections(
-            z_box, unmatched_dets, x_box, tracker_list, track_ids, labels, scores
-        )
-
-    if len(unmatched_trks) > 0:
-        process_unmatched_trackers(unmatched_trks, x_box, tracker_list)
-
-    for trk in tracker_list:
-        if (trk.hits >= min_hits) and (trk.no_losses <= max_age):
-            x_cv2 = trk.box
-            label = trk.label
-            score = trk.score
-            img = draw_boxes(
-                img, x_cv2, 2, detector.detector.CLASSES, label, score, colors
+def _check_values(section: dict, path: str) -> None:
+    """Stop at a value of the wrong type or outside its range."""
+    for key, value in section.items():
+        kinds, allows, expected = RULES[key]
+        # True is an int to Python, but `max_age: yes` is a mistake
+        if isinstance(value, bool) or not isinstance(value, kinds) or not allows(value):
+            raise SystemExit(
+                f"{path}: tracker key {key} is {value!r}; it must be {expected}."
             )
 
-    # in place: the caller keeps this list between frames
-    tracker_list[:] = [x for x in tracker_list if x.no_losses <= max_age]
 
-    return img
+def read_settings(section: dict, path: str) -> Settings:
+    """Check the `tracker` section; a key that is not given keeps its default.
+
+    A key that is not known stops the program, and so does a value that makes no
+    sense. So does a config of the first tracker, because the same names now count in
+    other units.
+    """
+    if "iou_thr" in section:
+        raise SystemExit(
+            f"{path}: this is a config of the first tracker. Rename iou_thr to "
+            "iou_threshold (overlap, default 0.2). The units changed too: max_age is "
+            "now in seconds, not frames (default 1.0), and min_hits counts the first "
+            "detection (default 2). keep_lost (seconds, default 0.1) is new; "
+            "skip_frame is still in frames."
+        )
+    unknown = [str(key) for key in section if key not in KEYS]
+    if unknown:
+        raise SystemExit(
+            f"{path}: unknown tracker key {', '.join(unknown)}. The keys are "
+            "iou_threshold (overlap), min_hits (detections), max_age (seconds), "
+            "keep_lost (seconds) and skip_frame (frames)."
+        )
+    _check_values(section, path)
+    values = dict(section)
+    keep_lost = values.pop("keep_lost", KEEP_LOST)
+    skip_frame = values.pop("skip_frame", 0)
+    return Settings(TrackerConfig(**values), keep_lost, skip_frame)
 
 
-def check_tracker_settings(path: str, max_age: int, skip_frame: int) -> None:
-    """Stop if no track could live until the next detection.
+def frame_time(cap: cv2.VideoCapture, path: str) -> float:
+    """Return the seconds between two frames; stop if the video does not tell."""
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if not 0 < fps < np.inf:
+        raise SystemExit(
+            f"{path}: the frame rate reads as {fps}, so the tracker cannot count "
+            "time. Is the file there, and a video?"
+        )
+    return 1 / fps
 
-    `skip_frame` frames pass without a detection, and a track is deleted once it
-    has gone more than `max_age` frames without one.
+
+def process_frame(
+    image: np.ndarray, detector: Detector | None, tracker: Tracker, dt: float
+) -> Tracks:
+    """Detect the objects in a frame, unless it is skipped, and track them.
 
     Args:
-        path (str): The config file, for the message.
-        max_age (int): The `max_age` of the tracker.
-        skip_frame (int): The `skip_frame` of the tracker.
+        image: The frame.
+        detector: The detection module, or None on a skipped frame.
+        tracker: Keeps the tracks from frame to frame of one video.
+        dt: Seconds since the frame before.
+
+    Returns:
+        All live tracks; `Tracks.visible` picks the ones to show.
     """
-    if skip_frame > max_age:
-        raise SystemExit(
-            f"{path}: skip_frame is {skip_frame} and max_age is {max_age}, so every "
-            "track would be deleted before the next detection. Set max_age to at "
-            "least skip_frame, or lower skip_frame."
-        )
+    detections = None
+    if detector is not None:
+        boxes, labels, scores = detector.detect_image(image)
+        detections = Detections(np.array(boxes).reshape(-1, 4), scores, labels)
+    return tracker.update(detections, dt)
+
+
+def draw_tracks(
+    image: np.ndarray,
+    tracks: Tracks,
+    class_names: tuple[str, ...],
+    colors: list[tuple[int, ...]],
+) -> None:
+    """Draw the box, class and score of every track into the image."""
+    for box, label, score in zip(
+        tracks.boxes, tracks.labels, tracks.scores, strict=True
+    ):
+        draw_boxes(image, box, 2, class_names, label, score, colors)
 
 
 if __name__ == "__main__":
@@ -128,14 +142,10 @@ if __name__ == "__main__":
     with open(opt) as config:
         opt = yaml.safe_load(config)
 
-    check_tracker_settings(
-        args.infer_cfg, opt["tracker"]["max_age"], opt["tracker"]["skip_frame"]
-    )
+    settings = read_settings(opt["tracker"], args.infer_cfg)
 
-    frame_count = 0
-    tracker_list = []
-
-    track_ids = itertools.count()
+    cap = cv2.VideoCapture(opt["input_video"])
+    dt = frame_time(cap, opt["input_video"])
 
     colors = [
         (255, 255, 0),
@@ -172,7 +182,6 @@ if __name__ == "__main__":
 
     save_video = opt["save_video"]
     save_video_path = opt["save_video_path"]
-    cap = cv2.VideoCapture(opt["input_video"])
 
     if save_video:
         frame_width = int(cap.get(3))
@@ -182,29 +191,24 @@ if __name__ == "__main__":
             save_video_path, cv2.VideoWriter_fourcc(*"mp4v"), 30, size
         )
 
+    tracker = Tracker(settings.tracker)
+    frame_count = 0
+
     while cap.isOpened():
         ret, frame = cap.read()
         if not ret:
             break
         st = time.time()
-        image = process_frame(
-            img=frame,
-            detector=detector,
-            frame_count=frame_count,
-            max_age=opt["tracker"]["max_age"],
-            min_hits=opt["tracker"]["min_hits"],
-            tracker_list=tracker_list,
-            track_ids=track_ids,
-            colors=colors,
-            num_skip_frame=opt["tracker"]["skip_frame"],
-            iou_thr=opt["tracker"]["iou_thr"],
-        )
+        found_by = detector if settings.detects_on(frame_count) else None
+        tracks = process_frame(frame, found_by, tracker, dt)
+        shown = tracks.visible(settings.keep_lost)
+        draw_tracks(frame, shown, detector.detector.CLASSES, colors)
         end = time.time()
         print("process time: ", 1000 * (end - st))
         frame_count += 1
 
         if save_video:
-            result.write(image)
+            result.write(frame)
 
     cap.release()
 

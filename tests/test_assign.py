@@ -2,8 +2,6 @@ import numpy as np
 import pytest
 
 from process import assign_detections_to_trackers
-from tests.golden.harness import record
-from tests.golden.scenes import Detection
 
 BOX = [0, 0, 100, 100]
 
@@ -28,8 +26,3 @@ def test_nothing_to_match(tracks: list, detections: list, new: int, lost: int) -
     )
     assert matches.shape == (0, 2)
     assert (len(unmatched_detections), len(unmatched_tracks)) == (new, lost)
-
-
-def test_a_lone_object_keeps_its_id() -> None:
-    lines = record([[Detection(100.0, 100.0, 180.0, 180.0, 2, 0.9)]] * 3)
-    assert [line.split(",")[2] for line in lines if line.startswith("T,")] == ["0"] * 3

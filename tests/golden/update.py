@@ -51,8 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for name in sorted(SCENES) if args.all else args.scene:
         _write(harness.input_path(name), harness.input_lines(SCENES[name]))
-        _write(harness.golden_path(name), harness.record_scene(name))
-        _write(harness.tracks_path(name), harness.record_scene_tracks(name))
+        _write(harness.tracks_path(name), harness.record_scene(name))
     return 0
 
 

@@ -4,11 +4,11 @@
     python -m evaluation.runner --tree TREE --python PYTHON
     python -m evaluation.runner --new
 
-The first form measures the tracker of this repository. The second one measures the
-tracker of another source tree with its own interpreter, for example the
-`v0-legacy` tag with a Python 3.8 environment of `requirements-legacy.txt`.
-The settings are read from `inference.yaml` of this repository in both cases.
-The third form measures `tracking.Tracker`, which the program does not use yet,
+The first form measures the program of this repository. The second one measures that
+of another source tree with its own interpreter, for example the `v0-legacy` tag with
+a Python 3.8 environment of `requirements-legacy.txt`. The tracker settings are those
+of the `inference.yaml` of the measured tree; the score threshold, which decides the
+input, is always that of this repository. The third form measures `tracking.Tracker`
 with its own default settings; only the score threshold and `skip_frame` are read
 from `inference.yaml`.
 """
@@ -46,11 +46,15 @@ class Prepared(NamedTuple):
     digest: str
 
 
-def load_settings() -> dict:
-    """Return the tracker settings and the score threshold of `inference.yaml`."""
-    with open(ROOT / "inference.yaml") as file:
-        config = yaml.safe_load(file)
-    return {**config["tracker"], "score_thr": config["detector"]["score_thr"]}
+def _config(tree: Path) -> dict:
+    with open(tree / "inference.yaml") as file:
+        return yaml.safe_load(file)
+
+
+def load_settings(tree: Path = ROOT) -> dict:
+    """Return the tracker settings of `tree` and the score threshold of this one."""
+    score_thr = _config(ROOT)["detector"]["score_thr"]
+    return {**_config(tree)["tracker"], "score_thr": score_thr}
 
 
 def prepare(scene: Scene, score_thr: float) -> Prepared:
@@ -67,7 +71,8 @@ def prepare(scene: Scene, score_thr: float) -> Prepared:
 def _in_this_python(scenes: dict[str, list], settings: dict) -> Outputs:
     inference = import_inference()
     return {
-        name: replay(inference, frames, settings) for name, frames in scenes.items()
+        name: replay(inference, frames, settings, SCENES[name].fps)
+        for name, frames in scenes.items()
     }
 
 
@@ -115,12 +120,17 @@ def _read_output(data: np.lib.npyio.NpzFile, scene: str) -> tuple[list, str | No
 
 
 def in_tree(
-    tree: Path, python: str, scenes: dict[str, list], settings: dict
+    tree: Path,
+    python: str,
+    scenes: dict[str, list],
+    settings: dict,
+    fps: dict[str, float],
 ) -> Outputs:
     """Run `replay.py` with another interpreter on the tracker of another tree."""
     arrays = {"scenes": np.array(list(scenes))}
     for name, frames in scenes.items():
         arrays.update(_input_arrays(name, frames))
+        arrays[f"{name}/fps"] = np.array(fps[name])
     with tempfile.TemporaryDirectory() as folder:
         inputs, outputs = Path(folder, "inputs.npz"), Path(folder, "outputs.npz")
         np.savez(inputs, **arrays)
@@ -149,9 +159,12 @@ def _score(true: list[Truth], reported: list) -> Counts:
     )
 
 
-def measure(replayer: Replayer = _in_this_python) -> dict:
-    """Run every scene and return what `baseline.json` records."""
-    settings = load_settings()
+def measure(replayer: Replayer = _in_this_python, tree: Path = ROOT) -> dict:
+    """Run every scene and return what `baseline.json` records.
+
+    `tree` is where the tracker settings are read from.
+    """
+    settings = load_settings(tree)
     prepared = {
         name: prepare(scene, settings["score_thr"]) for name, scene in SCENES.items()
     }
@@ -200,10 +213,12 @@ def main() -> None:
         parser.error("--tree and --python belong together")
     if args.new and args.tree is not None:
         parser.error("--new measures the tracker of this tree only")
-    replayer = _with_new_tracker if args.new else _in_this_python
+    replayer, tree = _with_new_tracker if args.new else _in_this_python, ROOT
     if args.tree is not None:
-        replayer = partial(in_tree, args.tree.resolve(), args.python)
-    print(table(measure(replayer)))
+        tree = args.tree.resolve()
+        fps = {name: scene.fps for name, scene in SCENES.items()}
+        replayer = partial(in_tree, tree, args.python, fps=fps)
+    print(table(measure(replayer, tree)))
 
 
 if __name__ == "__main__":

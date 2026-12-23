@@ -1,8 +1,12 @@
-"""Feed detections to `inference.process_frame` and record the boxes it draws.
+"""Feed detections to `inference.process_frame` and record the boxes it shows.
 
 The output of the tracker is what it gives the user for a frame: the drawn boxes,
 each with the id and the class of its track. This includes the predicted boxes of
 lost objects and excludes tracks that are no longer drawn.
+
+A tree whose `process_frame` takes a tracker returns the tracks, and the boxes it
+draws are the `visible` ones. The first tracker, at `v0-legacy`, draws inside
+`process_frame`, so its boxes are taken from the calls of `draw_boxes`.
 
 Only NumPy and syntax that Python 3.8 accepts, so that a tree which needs that
 version, such as `v0-legacy`, can be run with this file as a script:
@@ -47,8 +51,30 @@ class Feed:
         return list(boxes.astype(np.float32)), labels, scores.astype(np.float32)
 
 
+class TrackerSession:
+    """One video for a tree whose `process_frame` takes a tracker."""
+
+    def __init__(
+        self, inference: types.ModuleType, settings: dict, fps: float = 30.0
+    ) -> None:
+        section = {key: value for key, value in settings.items() if key != "score_thr"}
+        self.inference = inference
+        self.settings = inference.read_settings(section, "settings")
+        self.tracker = inference.Tracker(self.settings.tracker)
+        self.dt = 1 / fps
+        self.feed = Feed()
+
+    def step(self, number: int, detections: tuple) -> tuple:
+        """Process one frame; return the ids, boxes and classes that are shown."""
+        self.feed.detections = detections
+        detector = self.feed if self.settings.detects_on(number) else None
+        tracks = self.inference.process_frame(None, detector, self.tracker, self.dt)
+        shown = tracks.visible(self.settings.keep_lost)
+        return shown.ids, shown.boxes, shown.labels
+
+
 class Session:
-    """One video for one tracker: the state that `inference.py` keeps between frames."""
+    """One video for the first tracker: what `inference.py` kept between frames."""
 
     def __init__(self, inference: types.ModuleType, settings: dict) -> None:
         self.inference = inference
@@ -88,15 +114,22 @@ class Session:
         return ids, boxes.reshape(-1, 4), labels
 
 
+def new_session(inference: types.ModuleType, settings: dict, fps: float) -> object:
+    """Return the session that fits `process_frame` of the tree."""
+    if "tracker" in inspect.signature(inference.process_frame).parameters:
+        return TrackerSession(inference, settings, fps)
+    return Session(inference, settings)
+
+
 def replay(
-    inference: types.ModuleType, frames: list[tuple], settings: dict
+    inference: types.ModuleType, frames: list[tuple], settings: dict, fps: float = 30.0
 ) -> tuple[list[tuple], str | None]:
     """Run a video; return the output of every frame and the error, if there was one.
 
     If the tracker raises, the program would stop there: nothing is reported for
     that frame and the ones after it.
     """
-    session = Session(inference, settings)
+    session = new_session(inference, settings, fps)
     nothing = (np.zeros(0, dtype=int), np.zeros((0, 4)), np.zeros(0, dtype=int))
     reported: list = []
     for number, detections in enumerate(frames):
@@ -149,7 +182,8 @@ def main() -> None:
     data = np.load(args.inputs)
     arrays: dict = {}
     for scene in data["scenes"]:
-        reported, error = replay(inference, _read_frames(data, scene), args.settings)
+        frames, fps = _read_frames(data, scene), float(data[f"{scene}/fps"])
+        reported, error = replay(inference, frames, args.settings, fps)
         arrays.update(_output_arrays(scene, reported, error))
     np.savez(args.outputs, **arrays)
 
