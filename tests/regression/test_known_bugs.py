@@ -60,7 +60,6 @@ def test_slow_object_is_followed() -> None:
     assert tracker.x_state[1, 0] == pytest.approx(0.6, abs=0.1)
 
 
-@_known_bug("matrices passed to the tracker are ignored", raises=AttributeError)
 @pytest.mark.parametrize(
     "name, value",
     [("F", np.eye(8)), ("H", np.eye(4, 8)), ("Q_comp_mat", np.eye(2))],
