@@ -1,7 +1,9 @@
 """Read and write video files."""
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import NamedTuple
 
 import cv2
@@ -15,8 +17,7 @@ def frame_rate(capture: cv2.VideoCapture, path: str) -> float:
     fps = capture.get(cv2.CAP_PROP_FPS)
     if not 0 < fps < np.inf:
         raise SystemExit(
-            f"{path}: the frame rate reads as {fps}, so the tracker cannot count "
-            "time. Is the file there, and a video?"
+            f"{path}: the frame rate reads as {fps}, so the tracker cannot count time."
         )
     return fps
 
@@ -53,12 +54,35 @@ def open_video(path: str) -> Iterator[Video]:
     """Open a video for reading; it is closed on leaving the block."""
     capture = cv2.VideoCapture(path)
     try:
+        if not capture.isOpened():
+            raise SystemExit(
+                f"{path}: cannot be opened. Is the file there, and a video?"
+            )
         fps = frame_rate(capture, path)
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
         yield Video(capture, fps, (width, height))
     finally:
         capture.release()
+
+
+def check_output(path: str | None, source: str) -> None:
+    """Stop if the output video could not be written; no file is touched.
+
+    `source` is the input video, which must not be the output under any name.
+    """
+    if path is None:
+        return
+    output = Path(path)
+    if not output.parent.is_dir():
+        raise SystemExit(f"{path}: there is no folder {output.parent}.")
+    if output.is_dir():
+        raise SystemExit(f"{path}: this is a folder; name the output video.")
+    exists = output.exists()
+    if exists and os.path.exists(source) and os.path.samefile(path, source):
+        raise SystemExit(f"{path}: this is the input video; it would be overwritten.")
+    if not os.access(output if exists else output.parent, os.W_OK):
+        raise SystemExit(f"{path}: no right to write here.")
 
 
 @contextmanager
@@ -73,6 +97,8 @@ def open_output(path: str | None, video: Video) -> Iterator[Output]:
     code = cv2.VideoWriter.fourcc(*"mp4v")
     writer = cv2.VideoWriter(path, code, OUTPUT_FPS, video.size)
     try:
+        if not writer.isOpened():
+            raise SystemExit(f"{path}: cannot be written as a video. Is it an .mp4?")
         yield Output(writer)
     finally:
         writer.release()
