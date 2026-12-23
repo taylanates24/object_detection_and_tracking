@@ -1,0 +1,36 @@
+import importlib
+import sys
+import types
+from typing import Callable, Iterator
+
+import numpy as np
+import pytest
+
+STUBBED = ("mmdet2trt", "mmdet2trt.apis", "mmdet", "mmdet.apis")
+
+
+@pytest.fixture
+def detect(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable]:
+    """Run the post-processing of `Detector` on a given raw model output."""
+    for name in STUBBED:
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    raw: dict = {}
+    model = types.SimpleNamespace()
+    sys.modules["mmdet2trt.apis"].create_wrap_detector = lambda *args: model
+    sys.modules["mmdet.apis"].inference_detector = lambda *args: raw["result"]
+    monkeypatch.delitem(sys.modules, "detector", raising=False)
+    module = importlib.import_module("detector")
+
+    def run(per_class: list, score_thr: float) -> tuple:
+        # mmdet returns one (N, 5) array per class: x1, y1, x2, y2, score
+        raw["result"] = [np.array(c, np.float32).reshape(-1, 5) for c in per_class]
+        return module.Detector(score_thr=score_thr).detect_image(None)
+
+    yield run
+    sys.modules.pop("detector", None)
+
+
+def test_boxes_become_y_first_and_keep_their_class(detect: Callable) -> None:
+    boxes, labels, _ = detect([[], [[1, 2, 3, 4, 0.9]]], 0.4)
+    assert [box.tolist() for box in boxes] == [[2, 1, 4, 3]]
+    assert labels.tolist() == [1]
