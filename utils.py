@@ -22,10 +22,11 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> np.ndarray:
     boxAArea = (x12 - x11 + 1) * (y12 - y11 + 1)
     boxBArea = (x22 - x21 + 1) * (y22 - y21 + 1)
 
-    if not (boxAArea + np.transpose(boxBArea) - interArea).all():
-        return np.zeros((len(bboxes1), len(bboxes2)), dtype=np.float32)
-
-    iou: np.ndarray = interArea / (boxAArea + np.transpose(boxBArea) - interArea)
+    union = boxAArea + np.transpose(boxBArea) - interArea
+    # a pair without any area has an IoU of 0, the other pairs keep theirs
+    iou: np.ndarray = np.divide(
+        interArea, union, out=np.zeros(union.shape), where=union > 0
+    )
 
     return iou
 

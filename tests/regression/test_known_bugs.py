@@ -74,7 +74,6 @@ def test_custom_matrix_is_used(name: str, value: np.ndarray) -> None:
     assert getattr(Tracker(**{name: value}), name) is value
 
 
-@_known_bug("one box without area clears the IoU of every other pair")
 def test_degenerate_box_does_not_cost_the_others_their_id() -> None:
     broken = Detection(400.0, 400.0, 480.0, 399.0, 2, 0.9)  # x2 = x1 - 1
     lines = record([[_car(100), broken]] * 3)

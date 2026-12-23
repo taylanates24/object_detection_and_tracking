@@ -131,13 +131,13 @@
     "broken_box": {
       "input_sha256": "f446912a82048600fce9a040b63381455858bdac892cd1e92969d8aef008d2dd",
       "error": null,
-      "HOTA": 0.335712,
-      "DetA": 0.732166,
-      "AssA": 0.154598,
-      "IDF1": 0.326656,
-      "MOTA": 0.670455,
-      "IDSW": 69,
-      "repeated_ids": 228
+      "HOTA": 0.86112,
+      "DetA": 0.894871,
+      "AssA": 0.830254,
+      "IDF1": 0.897798,
+      "MOTA": 0.951136,
+      "IDSW": 0,
+      "repeated_ids": 69
     },
     "invalid_box": {
       "input_sha256": "b9e0459013ec9fff8bdd26ca19ce9d2cd653a315e2847e9d0e18100087547770",
@@ -152,19 +152,19 @@
     }
   },
   "total": {
-    "HOTA": 0.676145,
-    "DetA": 0.713165,
-    "AssA": 0.642661,
-    "IDF1": 0.707283,
-    "MOTA": 0.765238,
-    "IDSW": 108,
-    "repeated_ids": 1308
+    "HOTA": 0.706322,
+    "DetA": 0.722536,
+    "AssA": 0.692409,
+    "IDF1": 0.747171,
+    "MOTA": 0.782424,
+    "IDSW": 39,
+    "repeated_ids": 1149
   },
   "mean": {
-    "HOTA": 0.67114,
-    "DetA": 0.775892,
-    "AssA": 0.600925,
-    "IDF1": 0.70722,
-    "MOTA": 0.81272
+    "HOTA": 0.711556,
+    "DetA": 0.788407,
+    "AssA": 0.652899,
+    "IDF1": 0.751154,
+    "MOTA": 0.834311
   }
 }
