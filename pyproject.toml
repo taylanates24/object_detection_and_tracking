@@ -39,10 +39,10 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 fail_under = 90
-include = ["tracker.py", "process.py", "utils.py"]
+include = ["tracker.py", "process.py", "utils.py", "tracking/*.py"]
 
 [tool.mypy]
-files = ["tracker.py", "process.py", "utils.py", "evaluation/metrics.py"]
+files = ["tracker.py", "process.py", "utils.py", "evaluation/metrics.py", "tracking"]
 python_version = "3.12"
 strict = true
 
