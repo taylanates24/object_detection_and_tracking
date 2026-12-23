@@ -147,3 +147,39 @@ def test_no_boxes() -> None:
 
     assert kalman.boxes_of(states).shape == (0, 4)
     assert states.covariance.shape == (0, 8, 8)
+
+
+def _follow(boxes: np.ndarray) -> States:
+    """Run the filter over frames of boxes (frames, n, 4), all seen every time."""
+    rows = np.arange(boxes.shape[1])
+    states = kalman.start(boxes[0], NOISE)
+    for frame in boxes[1:]:
+        states = kalman.predict(states, 0.1, NOISE)
+        states = kalman.correct(states, rows, frame)
+    return states
+
+
+def _corners_as_state(boxes: np.ndarray) -> np.ndarray:
+    """Return fake boxes whose centre and size are the four corners of `boxes`.
+
+    Fed with them, the filter keeps y1, x1, y2, x2 as its state.
+    """
+    centre, size = boxes[..., :2], boxes[..., 2:]
+    return np.concatenate([centre - size / 2, centre + size / 2], axis=-1)
+
+
+def _noisy_frames() -> np.ndarray:
+    rng = np.random.RandomState(3)
+    boxes = _random_boxes(rng, 4)
+    frames = [boxes + 5 * step + rng.normal(0, 4, boxes.shape) for step in range(20)]
+    return np.array(frames)
+
+
+def test_the_choice_of_the_state_changes_no_box() -> None:
+    """Corners, or centre and size: with the same noise on every part, one filter."""
+    frames = _noisy_frames()
+
+    centred = kalman.boxes_of(_follow(frames))
+    cornered = _follow(_corners_as_state(frames)).mean[:, :4]
+
+    np.testing.assert_allclose(centred, cornered)
