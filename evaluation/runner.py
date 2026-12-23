@@ -2,11 +2,15 @@
 
     python -m evaluation.runner
     python -m evaluation.runner --tree TREE --python PYTHON
+    python -m evaluation.runner --new
 
 The first form measures the tracker of this repository. The second one measures the
 tracker of another source tree with its own interpreter, for example the
 `v0-legacy` tag with a Python 3.8 environment of `requirements-legacy.txt`.
 The settings are read from `inference.yaml` of this repository in both cases.
+The third form measures `tracking.Tracker`, which the program does not use yet,
+with its own default settings; only the score threshold and `skip_frame` are read
+from `inference.yaml`.
 """
 
 import argparse
@@ -25,10 +29,12 @@ from evaluation.metrics import Counts, Frame, count
 from evaluation.replay import replay
 from evaluation.scenes import SCENES, Scene, Truth, detections, input_digest, truth
 from tests.golden.harness import import_inference
+from tracking import Detections, Tracker
 
 ROOT = Path(__file__).resolve().parents[1]
 SCORES = ("HOTA", "DetA", "AssA", "IDF1", "MOTA")  # fractions, averaged in "mean"
 DECIMALS = 6
+KEEP_LOST = 0.1  # seconds for which `tracking.Tracker` shows a lost box
 
 Outputs = dict[str, tuple[list, str | None]]  # per scene: the output and the error
 Replayer = Callable[[dict[str, list], dict], Outputs]
@@ -62,6 +68,27 @@ def _in_this_python(scenes: dict[str, list], settings: dict) -> Outputs:
     inference = import_inference()
     return {
         name: replay(inference, frames, settings) for name, frames in scenes.items()
+    }
+
+
+def follow(frames: list[tuple], fps: float, skip_frame: int) -> tuple[list, str | None]:
+    """Run `tracking.Tracker` on one video; return what it shows in every frame."""
+    tracker = Tracker()
+    reported = []
+    for number, (boxes, labels, scores) in enumerate(frames):
+        found = None
+        if number % (skip_frame + 1) == 0:
+            # `detector.py` returns float32
+            found = Detections(boxes.astype(np.float32), scores, labels)
+        shown = tracker.update(found, 1 / fps).visible(KEEP_LOST)
+        reported.append((shown.ids, shown.boxes))
+    return reported, None
+
+
+def _with_new_tracker(scenes: dict[str, list], settings: dict) -> Outputs:
+    return {
+        name: follow(frames, SCENES[name].fps, settings["skip_frame"])
+        for name, frames in scenes.items()
     }
 
 
@@ -167,10 +194,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tree", type=Path, help="measure the tracker of this tree")
     parser.add_argument("--python", help="the interpreter for --tree")
+    parser.add_argument("--new", action="store_true", help="measure tracking.Tracker")
     args = parser.parse_args()
     if (args.tree is None) != (args.python is None):
         parser.error("--tree and --python belong together")
-    replayer = _in_this_python
+    if args.new and args.tree is not None:
+        parser.error("--new measures the tracker of this tree only")
+    replayer = _with_new_tracker if args.new else _in_this_python
     if args.tree is not None:
         replayer = partial(_in_tree, args.tree.resolve(), args.python)
     print(table(measure(replayer)))

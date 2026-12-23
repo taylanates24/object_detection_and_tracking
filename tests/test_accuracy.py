@@ -2,12 +2,13 @@
 
 import copy
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from evaluation import update
+from evaluation import runner, update
 from evaluation.drops import differences, drops, main
 from evaluation.replay import Session, replay
 from evaluation.runner import load_settings, measure, prepare
@@ -264,3 +265,54 @@ def test_no_reason_is_needed_without_a_drop(
 ) -> None:
     monkeypatch.delenv("BODY", raising=False)
     assert main([str(update.BASELINE)] * 2) == 0
+
+
+def test_every_scene_has_30_frames_per_second_but_low_fps() -> None:
+    assert {name: scene.fps for name, scene in SCENES.items() if scene.fps != 30} == {
+        "low_fps": 5
+    }
+
+
+def _car_frames(count: int) -> list[tuple]:
+    """Two frames with a car, then `count` frames without it."""
+    return [_car(100), _car(100)] + [NOTHING] * count
+
+
+@pytest.mark.parametrize("fps, drawn", [(30, 4), (5, 1)])
+def test_the_new_tracker_runs_at_the_frame_rate_of_the_scene(
+    fps: float, drawn: int
+) -> None:
+    """Shown from the second detection on, and lost for 0.1 s at most."""
+    frames = _car_frames(10)
+
+    reported, error = runner.follow(frames, fps, skip_frame=0)
+
+    assert error is None
+    assert sum(len(ids) for ids, _ in reported) == drawn
+
+
+def test_the_new_tracker_gets_no_detections_on_skipped_frames() -> None:
+    reported, _ = runner.follow([_car(100)] * 6, 30, skip_frame=2)
+
+    assert [len(ids) for ids, _ in reported] == [0, 0, 0, 1, 1, 1]
+
+
+def test_the_runner_can_measure_the_new_tracker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["runner", "--new"])
+
+    runner.main()
+
+    assert "| **total** |" in capsys.readouterr().out
+
+
+def test_the_new_tracker_is_only_measured_in_this_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sys, "argv", ["runner", "--new", "--tree", ".", "--python", "x"]
+    )
+
+    with pytest.raises(SystemExit):
+        runner.main()
