@@ -82,9 +82,8 @@ def _draw_calls(inference: types.ModuleType) -> Iterator[list]:
 
 
 def _number(value: float) -> str:
-    """Write a whole number as `100`, others with every decimal, as in `100.25`."""
-    value = float(value)
-    return str(int(value)) if value.is_integer() else repr(value)
+    """Write a number with at most three decimals: `100`, `100.25`."""
+    return f"{float(value):.3f}".rstrip("0").rstrip(".")
 
 
 def _track_line(frame: int, track) -> str:

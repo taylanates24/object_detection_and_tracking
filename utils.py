@@ -33,7 +33,7 @@ def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> np.ndarray:
 
 def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
     img: np.ndarray,
-    box: list[int],
+    box: list[float],
     thickness: int,
     class_names: tuple[str, ...],
     label: int,
@@ -45,7 +45,7 @@ def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
 
     Args:
         img (np.ndarray): The image.
-        box (list[int]): The bounding box of a detected object in the image.
+        box (list[float]): The bounding box of a detected object in the image.
         thickness (int): Thickness of the bounding box rectangle.
         class_names (Tuple[str]): Class names of the dataset.
         label (int): The label of the detected object.
@@ -58,23 +58,20 @@ def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
         np.ndarray: The image with bounding boxes.
     """
     color = colors[label]
-    pos = np.array([box[1], box[0]]) - thickness
+    y1, x1, y2, x2 = (round(value) for value in box)  # OpenCV needs integers
 
     label_text = f"{class_names[label]}"
 
     label_text += f"| {score:.02f}"
 
-    pt1 = (int(box[1]), int(box[0]))
-    pt2 = (int(box[3]), int(box[2]))
-    cv2.rectangle(img, pt1, pt2, color, 2)
+    cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
     text_size, _ = cv2.getTextSize(label_text, font, 0.8, 1)
 
     text_w, text_h = text_size
     text_w += 2
     text_h += 2
 
-    x, y = pos
-
-    cv2.putText(img, label_text, (x, y + text_h), font, 0.8, color, 1, cv2.LINE_AA)
+    origin = (x1 - thickness, y1 - thickness + text_h)
+    cv2.putText(img, label_text, origin, font, 0.8, color, 1, cv2.LINE_AA)
 
     return img

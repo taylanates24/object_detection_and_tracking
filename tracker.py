@@ -11,7 +11,7 @@ class Tracker:
     def __init__(  # noqa: PLR0913 -- becomes a config object in the rewrite
         self,
         id: int = 0,
-        box: list[int] | None = None,
+        box: list[float] | None = None,
         hits: int = 0,
         no_losses: int = 0,
         label: int | None = None,
@@ -28,7 +28,7 @@ class Tracker:
 
         Args:
             id (int, optional): ID of tracker object. Defaults to 0.
-            box (list[int], optional): Bounding box of tracker object. Defaults to [].
+            box (list[float], optional): Bounding box of tracker object. Defaults to [].
             hits (int, optional): The number of showing up of a tracker. Defaults to 0.
             no_losses (int, optional): The number of show up of a tracker
                 without a matched detection box. Defaults to 0.
@@ -46,7 +46,7 @@ class Tracker:
                 Defaults to 1.0.
         """
         self.id = id
-        self.box: list[int] = [] if box is None else box
+        self.box: list[float] = [] if box is None else box
         self.hits = hits
         self.no_losses = no_losses
         self.label = label
@@ -116,11 +116,9 @@ class Tracker:
         y = z - dot(self.H, self.x_state)
         self.x_state += dot(K, y)
         self.P = self.P - dot(K, self.H).dot(self.P)
-        self.x_state = self.x_state.astype(int)
 
     def predict_only(self) -> None:
         """Implements the prediction phase of the Kalman Filter."""
 
         self.x_state = dot(self.F, self.x_state)
         self.P = dot(self.F, self.P).dot(self.F.T) + self.Q
-        self.x_state = self.x_state.astype(int)
