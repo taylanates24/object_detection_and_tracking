@@ -1,4 +1,4 @@
-# The handling of the model output in `detect_image` is adapted from mmdetection
+# The handling of the model output in `detect` is adapted from mmdetection
 # v2.28.1 (mmdet/models/detectors/base.py and mmdet/core/visualization/image.py).
 # Modified: the boxes are returned as y1, x1, y2, x2, with labels and scores.
 # Copyright 2018-2023 OpenMMLab. Apache License 2.0, see configs/LICENSE.
@@ -6,8 +6,23 @@ import numpy as np
 from mmdet.apis import inference_detector
 from mmdet2trt.apis import create_wrap_detector
 
+from tracking import Detections
 
-class Detector:
+BDD100K_CLASSES = (
+    "pedestrian",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle",
+    "traffic light",
+    "traffic sign",
+)
+
+
+class MmdetDetector:
     def __init__(
         self,
         checkpoint_path: str = (
@@ -18,7 +33,7 @@ class Detector:
         ),
         device: str = "cuda:0",
         score_thr: float = 0.4,
-        class_names: list[str] = None,
+        class_names: tuple[str, ...] = BDD100K_CLASSES,
     ) -> None:
         """The class in whic the object detection phase occurs.
 
@@ -31,22 +46,21 @@ class Detector:
                 occurs. Defaults to 'cuda:0'.
             score_thr (float, optional): The confidence threshold of the
                 TensorRT module. Defaults to 0.4.
-            class_names (List[str]): The class names of the dataset.
+            class_names (tuple[str, ...]): The name of every label.
         """
 
         self.detector = create_wrap_detector(checkpoint_path, model_config_path, device)
-        if class_names is not None:
-            self.detector.CLASSES = class_names
+        self.class_names = class_names
         self.score_thr = score_thr
 
-    def detect_image(self, image: np.ndarray) -> tuple:
+    def detect(self, image: np.ndarray) -> Detections:
         """The function which detects the objects in an image.
 
         Args:
             image (np.ndarray): The input image.
 
         Returns:
-            Tuple: Bounding boxes, labels and confidence scores.
+            Detections: Boxes as y1, x1, y2, x2, confidence scores and labels.
         """
         result = inference_detector(self.detector, image)
 
@@ -83,6 +97,4 @@ class Detector:
             bboxes[:, 2],
         )
 
-        z_box = list(new_boxes)
-
-        return z_box, labels, scores
+        return Detections(new_boxes, scores, labels)

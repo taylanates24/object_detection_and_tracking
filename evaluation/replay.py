@@ -40,15 +40,26 @@ def id_source(inference: types.ModuleType) -> object:
 
 
 class Feed:
-    """Stands in for `detector.Detector` and returns the detections it was given."""
+    """Stands in for the detector of a tree and returns the detections it was given.
+
+    Older trees call `detect_image`, later ones `detect`.
+    """
+
+    class_names: tuple = ()
 
     def __init__(self) -> None:
-        self.detector = types.SimpleNamespace(CLASSES=())
+        self.detector = types.SimpleNamespace(CLASSES=self.class_names)
         self.detections: tuple = ()
 
     def detect_image(self, image: np.ndarray | None) -> tuple:
         boxes, labels, scores = self.detections
         return list(boxes.astype(np.float32)), labels, scores.astype(np.float32)
+
+    def detect(self, image: np.ndarray | None) -> object:
+        from tracking import Detections  # of the tree that is replayed
+
+        boxes, labels, scores = self.detections
+        return Detections(boxes.astype(np.float32), scores.astype(np.float32), labels)
 
 
 class TrackerSession:

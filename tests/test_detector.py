@@ -11,7 +11,7 @@ STUBBED = ("mmdet2trt", "mmdet2trt.apis", "mmdet", "mmdet.apis")
 
 @pytest.fixture
 def detect(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable]:
-    """Run the post-processing of `Detector` on a given raw model output."""
+    """Run the post-processing of `MmdetDetector` on a given raw model output."""
     for name in STUBBED:
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     raw: dict = {}
@@ -24,24 +24,24 @@ def detect(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable]:
     def run(per_class: list, score_thr: float) -> tuple:
         # mmdet returns one (N, 5) array per class: x1, y1, x2, y2, score
         raw["result"] = [np.array(c, np.float32).reshape(-1, 5) for c in per_class]
-        return module.Detector(score_thr=score_thr).detect_image(None)
+        return module.MmdetDetector(score_thr=score_thr).detect(None)
 
     yield run
     sys.modules.pop("detector", None)
 
 
 def test_boxes_become_y_first_and_keep_their_class(detect: Callable) -> None:
-    boxes, labels, _ = detect([[], [[1, 2, 3, 4, 0.9]]], 0.4)
-    assert [box.tolist() for box in boxes] == [[2, 1, 4, 3]]
-    assert labels.tolist() == [1]
+    found = detect([[], [[1, 2, 3, 4, 0.9]]], 0.4)
+    assert found.boxes.tolist() == [[2, 1, 4, 3]]
+    assert found.labels.tolist() == [1]
 
 
 def test_scores_stay_with_their_boxes(detect: Callable) -> None:
-    boxes, _, scores = detect([[[0, 0, 5, 5, 0.25]], [[1, 2, 3, 4, 0.75]]], 0.4)
-    assert len(boxes) == 1
-    assert scores.tolist() == [0.75]
+    found = detect([[[0, 0, 5, 5, 0.25]], [[1, 2, 3, 4, 0.75]]], 0.4)
+    assert len(found.boxes) == 1
+    assert found.scores.tolist() == [0.75]
 
 
 def test_zero_threshold_keeps_every_box(detect: Callable) -> None:
-    boxes, _, scores = detect([[[0, 0, 5, 5, 0.25]]], 0)
-    assert len(boxes) == len(scores) == 1
+    found = detect([[[0, 0, 5, 5, 0.25]]], 0)
+    assert len(found.boxes) == len(found.scores) == 1

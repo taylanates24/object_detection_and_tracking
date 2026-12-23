@@ -1,5 +1,7 @@
 """`inference.py`: what it hands from the detector to the tracker, and its settings."""
 
+import subprocess
+import sys
 import types
 
 import numpy as np
@@ -8,7 +10,7 @@ import yaml
 
 from evaluation.runner import ROOT
 from tests.golden.harness import import_inference
-from tracking import Tracker, TrackerConfig
+from tracking import Detections, Tracker, TrackerConfig
 
 inference = import_inference()
 
@@ -16,21 +18,31 @@ CARS = [[100.0, 100.0, 180.0, 180.0], [300.0, 300.0, 380.0, 380.0]]
 
 
 class Detector:
-    """Returns what `detector.Detector` does: boxes, labels and scores, in order."""
+    """Returns the same detections for every image."""
 
     def __init__(self, boxes: list, labels: list, scores: list) -> None:
-        self.found = (
-            list(np.array(boxes, np.float32)),
-            np.array(labels, np.int32),
+        self.found = Detections(
+            np.array(boxes, np.float32).reshape(-1, 4),
             np.array(scores, np.float32),
+            np.array(labels, np.int32),
         )
 
-    def detect_image(self, image: np.ndarray | None) -> tuple:
+    def detect(self, image: np.ndarray | None) -> Detections:
         return self.found
 
 
-def test_the_labels_and_the_scores_do_not_change_places() -> None:
-    """`detector.py` returns labels before scores, the tracker takes scores first."""
+def test_the_program_is_imported_without_the_packages_of_the_model() -> None:
+    """A new process, because other tests stub the `detector` module."""
+    code = "import sys, inference; assert 'detector' not in sys.modules"
+
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True
+    )
+
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_tracker_gets_what_the_detector_found() -> None:
     detector = Detector(CARS, [3, 7], [0.9, 0.6])
 
     tracks = inference.process_frame(None, detector, Tracker(), 1 / 30)

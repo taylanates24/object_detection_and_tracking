@@ -13,20 +13,31 @@ import numpy as np
 import pytest
 
 import utils
+from tracking import Detections
 
 ROOT = Path(__file__).resolve().parents[2]
 FRAMES = 12
 SIZE = 64
 
 
-class FakeDetector:
-    def __init__(self, **kwargs: object) -> None:
-        self.detector = types.SimpleNamespace(CLASSES=kwargs["class_names"])
+def _cars(boxes: list) -> Detections:
+    """What a detector reports for these boxes, all of them of class 2."""
+    return Detections(
+        np.array(boxes, np.float32).reshape(-1, 4),
+        np.full(len(boxes), 0.9, np.float32),
+        np.full(len(boxes), 2),
+    )
 
-    def detect_image(self, image: np.ndarray) -> tuple:
+
+class FakeDetector:
+    class_names = ("pedestrian", "rider", "car")
+
+    def __init__(self, **kwargs: object) -> None:
+        pass
+
+    def detect(self, image: np.ndarray) -> Detections:
         assert image is not None, "the detector was called without a frame"
-        box = np.array([10, 10, 50, 50], np.float32)
-        return [box], np.array([2]), np.array([0.9], np.float32)
+        return _cars([[10, 10, 50, 50]])
 
 
 class FakeCapture:
@@ -81,7 +92,7 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: str) -> list:
         return writers[-1]
 
     detector = types.ModuleType("detector")
-    detector.Detector = FakeDetector
+    detector.MmdetDetector = FakeDetector
     monkeypatch.setitem(sys.modules, "detector", detector)
     monkeypatch.setattr(cv2, "VideoCapture", FakeCapture)
     monkeypatch.setattr(cv2, "VideoWriter", make_writer)
@@ -118,14 +129,12 @@ def test_the_box_of_a_lost_object_is_drawn_for_keep_lost_seconds(
     boxes: list = []
     calls: list = []
 
-    def detect(self: FakeDetector, image: np.ndarray) -> tuple:
+    def detect(self: FakeDetector, image: np.ndarray) -> Detections:
         """Find the object in the first four frames only."""
         calls.append(image)
-        count = int(len(calls) <= 4)
-        box = np.array([10, 10, 50, 50], np.float32)
-        return [box] * count, np.array([2] * count), np.array([0.9] * count)
+        return _cars([[10, 10, 50, 50]] if len(calls) <= 4 else [])
 
-    monkeypatch.setattr(FakeDetector, "detect_image", detect)
+    monkeypatch.setattr(FakeDetector, "detect", detect)
     monkeypatch.setattr(
         utils, "draw_boxes", lambda image, box, *rest: boxes.append(box)
     )
@@ -145,15 +154,14 @@ def test_the_tracker_gets_the_settings_of_the_config(
     boxes: list = []
     calls: list = []
 
-    def detect(self: FakeDetector, image: np.ndarray) -> tuple:
+    def detect(self: FakeDetector, image: np.ndarray) -> Detections:
         """Find an object that moves 4 px a frame, but not on frames 4 to 7."""
         frame = len(calls)
         calls.append(image)
-        count = int(not 4 <= frame < 8)
-        box = np.array([10, 10 + 4 * frame, 50, 50 + 4 * frame], np.float32)
-        return [box] * count, np.array([2] * count), np.array([0.9] * count)
+        box = [10, 10 + 4 * frame, 50, 50 + 4 * frame]
+        return _cars([] if 4 <= frame < 8 else [box])
 
-    monkeypatch.setattr(FakeDetector, "detect_image", detect)
+    monkeypatch.setattr(FakeDetector, "detect", detect)
     monkeypatch.setattr(
         utils, "draw_boxes", lambda image, box, *rest: boxes.append(box)
     )

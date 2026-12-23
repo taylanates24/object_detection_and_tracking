@@ -6,13 +6,12 @@ python inference.py --infer_cfg inference.yaml
 import argparse
 import time
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 import cv2
 import numpy as np
 import yaml
 
-from detector import Detector
 from tracking import Detections, Tracker, TrackerConfig, Tracks
 from utils import draw_boxes
 
@@ -31,6 +30,26 @@ RULES: dict[str, tuple[tuple[type, ...], Callable[[Any], bool], str]] = {
     "skip_frame": ((int,), lambda x: x >= 0, "a whole number of frames, 0 or more"),
 }
 KEYS = tuple(RULES)
+
+
+class Detector(Protocol):
+    """Finds the objects in one image."""
+
+    class_names: tuple[str, ...]  # the name of every label
+
+    def detect(self, image: np.ndarray) -> Detections:
+        """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
+
+
+def load_detector(section: dict) -> Detector:
+    """Load the model of the `detector` section; only this needs its packages."""
+    from detector import MmdetDetector
+
+    return MmdetDetector(
+        checkpoint_path=section["checkpoint_path"],
+        model_config_path=section["config"],
+        score_thr=section["score_thr"],
+    )
 
 
 class Settings(NamedTuple):
@@ -110,10 +129,7 @@ def process_frame(
     Returns:
         All live tracks; `Tracks.visible` picks the ones to show.
     """
-    detections = None
-    if detector is not None:
-        boxes, labels, scores = detector.detect_image(image)
-        detections = Detections(np.array(boxes).reshape(-1, 4), scores, labels)
+    detections = None if detector is None else detector.detect(image)
     return tracker.update(detections, dt)
 
 
@@ -160,25 +176,7 @@ if __name__ == "__main__":
         (255, 0, 255),
     ]
 
-    class_names = (
-        "pedestrian",
-        "rider",
-        "car",
-        "truck",
-        "bus",
-        "train",
-        "motorcycle",
-        "bicycle",
-        "traffic light",
-        "traffic sign",
-    )
-
-    detector = Detector(
-        checkpoint_path=opt["detector"]["checkpoint_path"],
-        model_config_path=opt["detector"]["config"],
-        score_thr=opt["detector"]["score_thr"],
-        class_names=class_names,
-    )
+    detector = load_detector(opt["detector"])
 
     save_video = opt["save_video"]
     save_video_path = opt["save_video_path"]
@@ -202,7 +200,7 @@ if __name__ == "__main__":
         found_by = detector if settings.detects_on(frame_count) else None
         tracks = process_frame(frame, found_by, tracker, dt)
         shown = tracks.visible(settings.keep_lost)
-        draw_tracks(frame, shown, detector.detector.CLASSES, colors)
+        draw_tracks(frame, shown, detector.class_names, colors)
         end = time.time()
         print("process time: ", 1000 * (end - st))
         frame_count += 1

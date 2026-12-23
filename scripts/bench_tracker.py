@@ -172,7 +172,12 @@ def load_frames(path: Path, scenario: str) -> list[tuple]:
 
 
 class ReplayDetector:
-    """Stand-in for `detector.Detector` that returns pre-generated detections."""
+    """Stand-in for the detector that returns pre-generated detections.
+
+    Older trees call `detect_image`, later ones `detect`.
+    """
+
+    class_names = CLASS_NAMES
 
     def __init__(self, frames: list[tuple]) -> None:
         self.frames = frames
@@ -182,6 +187,13 @@ class ReplayDetector:
     def detect_image(self, image: np.ndarray) -> tuple:
         """Return the detections of the current frame, ignoring the image."""
         return self.frames[self.index]
+
+    def detect(self, image: np.ndarray) -> object:
+        """The same detections, as a tree with the `detect` interface takes them."""
+        from tracking import Detections  # of the tree that is timed
+
+        boxes, labels, scores = self.frames[self.index]
+        return Detections(np.array(boxes).reshape(-1, 4), scores, labels)
 
 
 def load_inference(repo: Path) -> types.ModuleType:
