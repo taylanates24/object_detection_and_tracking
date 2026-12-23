@@ -34,16 +34,26 @@ omit = [
     "convert_tensorrt.py",  # needs a CUDA device
 ]
 
-# The threshold covers the tracker core only. To see every file:
+# The threshold covers the tracker core and the program; `detector.py` needs a model.
+# To see every file:
 # coverage report --include="*" --fail-under=0
 [tool.coverage.report]
 show_missing = true
 fail_under = 90
-include = ["tracking/*.py"]
+include = [
+    "tracking/*.py",
+    "config.py",
+    "drawing.py",
+    "inference.py",
+    "video.py",
+]
 
 [tool.mypy]
 files = [
-    "utils.py",
+    "config.py",
+    "drawing.py",
+    "inference.py",
+    "video.py",
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",
@@ -52,7 +62,12 @@ files = [
 python_version = "3.12"
 strict = true
 
-# scipy ships without type information.
+# scipy and yaml come without type information here.
 [[tool.mypy.overrides]]
-module = "scipy.*"
+module = ["scipy.*", "yaml"]
 ignore_missing_imports = true
+
+# Only the packages of the model tell the types in `detector.py`.
+[[tool.mypy.overrides]]
+module = "detector"
+follow_imports = "skip"

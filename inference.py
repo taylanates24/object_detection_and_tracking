@@ -5,14 +5,15 @@ python inference.py --infer_cfg inference.yaml
 
 import argparse
 import time
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
-import cv2
 import numpy as np
 
-from config import DetectorConfig, read_config
+from config import Config, DetectorConfig, read_config
+from drawing import draw_tracks
 from tracking import Detections, Tracker, Tracks
-from utils import draw_boxes
+from video import open_output, open_video
 
 
 class Detector(Protocol):
@@ -28,22 +29,12 @@ def load_detector(config: DetectorConfig) -> Detector:
     """Load the model of the `detector` section; only this needs its packages."""
     from detector import MmdetDetector
 
-    return MmdetDetector(
+    detector: Detector = MmdetDetector(
         checkpoint_path=config.checkpoint_path,
         model_config_path=config.config,
         score_thr=config.score_thr,
     )
-
-
-def frame_time(cap: cv2.VideoCapture, path: str) -> float:
-    """Return the seconds between two frames; stop if the video does not tell."""
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    if not 0 < fps < np.inf:
-        raise SystemExit(
-            f"{path}: the frame rate reads as {fps}, so the tracker cannot count "
-            "time. Is the file there, and a video?"
-        )
-    return 1 / fps
+    return detector
 
 
 def process_frame(
@@ -64,76 +55,40 @@ def process_frame(
     return tracker.update(detections, dt)
 
 
-def draw_tracks(
-    image: np.ndarray,
-    tracks: Tracks,
-    class_names: tuple[str, ...],
-    colors: list[tuple[int, ...]],
-) -> None:
-    """Draw the box, class and score of every track into the image."""
-    for box, label, score in zip(
-        tracks.boxes, tracks.labels, tracks.scores, strict=True
-    ):
-        draw_boxes(image, box, 2, class_names, label, score, colors)
+def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
+    """Track the objects of the input video and write the output video.
+
+    Args:
+        config: What the config file says.
+        load: Returns the detector. It is called once the input video is open,
+            because a model takes long to load.
+    """
+    settings = config.tracking
+    tracker = Tracker(settings.tracker)
+    with open_video(config.input_video) as video:
+        detector = load(config.detector)
+        with open_output(config.output_video, video) as output:
+            for number, frame in enumerate(video.frames()):
+                start = time.time()
+                found_by = detector if settings.detects_on(number) else None
+                tracks = process_frame(frame, found_by, tracker, 1 / video.fps)
+                shown = tracks.visible(settings.keep_lost)
+                draw_tracks(frame, shown, detector.class_names)
+                print("process time: ", 1000 * (time.time() - start))
+                output.write(frame)
+
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    """Run the program with the arguments of the command line."""
+    parser = argparse.ArgumentParser(
+        description="Detect and track the objects of a video."
+    )
+    parser.add_argument(
+        "--infer_cfg", default="inference.yaml", help="inference config file"
+    )
+    options = parser.parse_args(arguments)
+    run(read_config(options.infer_cfg), load_detector)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--infer_cfg", type=str, default="inference.yaml", help="inference config file"
-    )
-
-    args = parser.parse_args()
-
-    config = read_config(args.infer_cfg)
-    settings = config.tracking
-
-    cap = cv2.VideoCapture(config.input_video)
-    dt = frame_time(cap, config.input_video)
-
-    colors = [
-        (255, 255, 0),
-        (0, 255, 255),
-        (241, 101, 72),
-        (128, 128, 0),
-        (128, 0, 128),
-        (0, 0, 255),
-        (128, 0, 128),
-        (128, 0, 0),
-        (128, 0, 128),
-        (255, 0, 255),
-    ]
-
-    detector = load_detector(config.detector)
-
-    if config.output_video is not None:
-        frame_width = int(cap.get(3))
-        frame_height = int(cap.get(4))
-        size = (frame_width, frame_height)
-        result = cv2.VideoWriter(
-            config.output_video, cv2.VideoWriter_fourcc(*"mp4v"), 30, size
-        )
-
-    tracker = Tracker(settings.tracker)
-    frame_count = 0
-
-    while cap.isOpened():
-        ret, frame = cap.read()
-        if not ret:
-            break
-        st = time.time()
-        found_by = detector if settings.detects_on(frame_count) else None
-        tracks = process_frame(frame, found_by, tracker, dt)
-        shown = tracks.visible(settings.keep_lost)
-        draw_tracks(frame, shown, detector.class_names, colors)
-        end = time.time()
-        print("process time: ", 1000 * (end - st))
-        frame_count += 1
-
-        if config.output_video is not None:
-            result.write(frame)
-
-    cap.release()
-
-    if config.output_video is not None:
-        result.release()
+    main()

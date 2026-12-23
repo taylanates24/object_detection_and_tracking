@@ -1,8 +1,7 @@
-"""`inference.py`: what it hands from the detector to the tracker, and draws."""
+"""`inference.py`: what it hands from the detector to the tracker."""
 
 import subprocess
 import sys
-import types
 
 import numpy as np
 import pytest
@@ -61,29 +60,3 @@ def test_a_skipped_frame_loses_nothing_and_an_empty_one_does() -> None:
 
     assert skipped.lost.tolist() == [False, False]
     assert empty.lost.tolist() == [True, True]
-
-
-@pytest.mark.parametrize("fps", [0.0, -1.0, float("nan"), float("inf")])
-def test_a_video_without_a_frame_rate_is_refused(fps: float) -> None:
-    cap = types.SimpleNamespace(get=lambda prop: fps)
-
-    with pytest.raises(SystemExit, match="in.mp4: the frame rate reads as"):
-        inference.frame_time(cap, "in.mp4")
-
-
-def test_the_time_of_a_frame_comes_from_the_video() -> None:
-    cap = types.SimpleNamespace(get=lambda prop: 25.0)
-
-    assert inference.frame_time(cap, "in.mp4") == 0.04
-
-
-def test_every_track_is_drawn_in_the_colour_of_its_class() -> None:
-    image = np.zeros((400, 400, 3), np.uint8)
-    tracks = inference.process_frame(
-        None, Detector(CARS, [0, 1], [0.9, 0.9]), Tracker(), 1 / 30
-    )
-
-    inference.draw_tracks(image, tracks, ("a", "b"), [(1, 2, 3), (4, 5, 6)])
-
-    assert image[140, 100].tolist() == [1, 2, 3]  # the left edge of each box
-    assert image[340, 300].tolist() == [4, 5, 6]

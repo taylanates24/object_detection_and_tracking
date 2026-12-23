@@ -47,7 +47,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: coverage run -m pytest -rx
 
-      - name: Coverage of the tracker core
+      - name: Coverage of the tracker and the program
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: coverage report
 
