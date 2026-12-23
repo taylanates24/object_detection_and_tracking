@@ -1,8 +1,4 @@
-"""Known bugs of the tracker, written as the behaviour it should have.
-
-Each test is a strict expected failure. The change that fixes a bug removes the
-mark first, so that the test is seen failing before the fix.
-"""
+"""Bugs the tracker had, written as the behaviour it should have."""
 
 import numpy as np
 import pytest
@@ -13,10 +9,6 @@ from tracker import Tracker
 
 NAN = float("nan")
 INF = float("inf")
-
-
-def _known_bug(reason: str, raises: type = AssertionError) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
 def _car(x: float, y: float = 100.0) -> Detection:
