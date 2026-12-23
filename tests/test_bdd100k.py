@@ -1,11 +1,13 @@
 """The BDD100K evaluation, on a few hand-written labels. No file of the data set."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
 from evaluation import bdd100k_eval
 from evaluation.bdd100k import (
@@ -324,6 +326,24 @@ def test_a_run_on_the_validation_folder_needs_the_flag(tmp_path: Path) -> None:
     report = _run(folder, tmp_path / "a.json", "--official-val")
 
     assert report["data"]["split"] == "val"
+
+
+def test_another_tree_is_measured_with_its_own_settings(
+    labels: Path, tmp_path: Path
+) -> None:
+    tree = tmp_path / "tree"
+    shutil.copytree(ROOT / "tracking", tree / "tracking")
+    for source in ROOT.glob("*.py"):
+        shutil.copy(source, tree)
+    config = yaml.safe_load((ROOT / "inference.yaml").read_text())
+    config["tracker"]["max_age"] = 7
+    (tree / "inference.yaml").write_text(yaml.safe_dump(config))
+
+    report = _run(
+        labels, tmp_path / "a.json", "--tree", str(tree), "--python", sys.executable
+    )
+
+    assert report["tracker"]["settings"]["max_age"] == 7
 
 
 def test_a_folder_without_labels_is_an_error(tmp_path: Path) -> None:

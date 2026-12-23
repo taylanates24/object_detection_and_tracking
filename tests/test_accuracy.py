@@ -3,6 +3,7 @@
 import copy
 import json
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -109,6 +110,45 @@ def test_detections_at_or_below_the_score_threshold_are_dropped() -> None:
 
 def test_the_settings_are_those_of_inference_yaml() -> None:
     assert load_settings() == {**SETTINGS, "score_thr": 0.4}
+
+
+def test_the_settings_of_another_tree_come_with_the_threshold_of_this_one(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "inference.yaml").write_text(
+        "tracker: {max_age: 3, iou_thr: 0.3}\ndetector: {score_thr: 0.9}\n"
+    )
+
+    assert load_settings(tmp_path) == {"max_age": 3, "iou_thr": 0.3, "score_thr": 0.4}
+
+
+def _first_program() -> types.SimpleNamespace:
+    """A module like `inference.py` at `v0-legacy`: it draws in `process_frame`."""
+    module = types.SimpleNamespace(draw_boxes=None)
+
+    def process_frame(img: None, detector: object, *rest: object) -> None:
+        _, _, _, tracker_list, track_ids, colors, *_ = rest
+        boxes, labels, _ = detector.detect_image(img)
+        for box, label in zip(boxes, labels, strict=True):
+            track = types.SimpleNamespace(
+                id=next(track_ids), box=list(box), label=label
+            )
+            tracker_list.append(track)
+            module.draw_boxes(img, track.box, 2, (), label, 0.9, colors)
+
+    module.process_frame = process_frame
+    return module
+
+
+def test_a_tree_that_draws_in_process_frame_is_still_replayed() -> None:
+    settings = {"max_age": 3, "min_hits": 1, "skip_frame": 0, "iou_thr": 0.3}
+
+    reported, error = replay(_first_program(), [_car(100), _car(110)], settings)
+
+    assert error is None
+    assert [ids.tolist() for ids, _, _ in reported] == [[0], [1]]
+    assert [boxes[0, 1] for _, boxes, _ in reported] == [100, 110]
+    assert [labels.tolist() for _, _, labels in reported] == [[2], [2]]
 
 
 @pytest.fixture(scope="module")

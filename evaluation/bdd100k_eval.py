@@ -54,7 +54,7 @@ def _prepare(path: Path, profile: str, position: int) -> tuple[list, list]:
 def _track(inputs: list, args: argparse.Namespace, settings: dict) -> tuple:
     if args.new:
         return follow(inputs, args.fps, settings["skip_frame"])
-    return replay(import_inference(), inputs, settings)
+    return replay(import_inference(), inputs, settings, args.fps)
 
 
 def _measure(job: tuple, args: argparse.Namespace, settings: dict) -> dict:
@@ -75,7 +75,8 @@ def _in_other_tree(
 ) -> list[dict]:
     prepared = {p.stem: _prepare(p, args.noise, i) for i, p in enumerate(paths)}
     inputs = {name: found for name, (_, found) in prepared.items()}
-    outputs = in_tree(args.tree.resolve(), args.python, inputs, settings)
+    fps = dict.fromkeys(inputs, args.fps)
+    outputs = in_tree(args.tree.resolve(), args.python, inputs, settings, fps)
     return [_video(name, prepared[name][0], *outputs[name]) for name in prepared]
 
 
@@ -185,7 +186,7 @@ def table(found: dict) -> str:
 
 def run(args: argparse.Namespace) -> None:
     check_split(args.labels, args.official_val)
-    settings = load_settings()
+    settings = load_settings(ROOT if args.tree is None else args.tree.resolve())
     paths = _paths(args.labels, args.videos)
     if not paths:
         raise SystemExit(f"no label file in {args.labels}")
