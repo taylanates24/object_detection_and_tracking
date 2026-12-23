@@ -1,3 +1,11 @@
+# Parts of this file are adapted from docker/Dockerfile of mmdetection-to-tensorrt
+# (https://github.com/grimoire/mmdetection-to-tensorrt), among them the steps that
+# build amirstan_plugin, torch2trt_dynamic and mmdetection-to-tensorrt.
+# Modified: the base image and the versions, Miniconda, mmcv-full, mmdetection from
+# source and the other Python packages.
+# The LICENSE of that project states "Copyright 2020 q.yao". Apache License 2.0;
+# docker/LICENSE is the licence file of that project.
+
 FROM nvcr.io/nvidia/pytorch:22.12-py3
 
 

@@ -176,3 +176,7 @@ Repositories:
 1) [kcg2015/Vehicle-Detection-and-Tracking](https://github.com/kcg2015/Vehicle-Detection-and-Tracking): parts of the tracking code (`tracker.py`, `process.py` and the `process_frame` function in `inference.py`) are adapted from this repository.
 
 2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` that assigns detections to trackers closely follows the structure of the one there.
+
+3) [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
+
+4) [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0): parts of `docker/Dockerfile` are adapted from the Dockerfile in this repository. Its licence file, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).

@@ -1,3 +1,7 @@
+# Copied from mmdetection v2.28.1 (configs/_base_/schedules/schedule_1x.py);
+# only this header is added.
+# Copyright 2018-2023 OpenMMLab. Apache License 2.0, see configs/LICENSE.
+
 # optimizer
 optimizer = dict(type='SGD', lr=0.02, momentum=0.9, weight_decay=0.0001)
 optimizer_config = dict(grad_clip=None)

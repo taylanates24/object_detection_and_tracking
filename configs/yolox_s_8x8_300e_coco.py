@@ -1,3 +1,8 @@
+# Adapted from mmdetection v2.28.1 (configs/yolox/yolox_s_8x8_300e_coco.py).
+# Modified: classes, data paths, batch size and schedule are set for BDD100K,
+# and the `_base_` paths follow the layout of this folder.
+# Copyright 2018-2023 OpenMMLab. Apache License 2.0, see configs/LICENSE.
+
 _base_ = ['./_base_/schedules/schedule_1x.py', './_base_/default_runtime.py']
 
 img_scale = (640, 640)  # height, width

@@ -1,3 +1,7 @@
+# The handling of the model output in `detect_image` is adapted from mmdetection
+# v2.28.1 (mmdet/models/detectors/base.py and mmdet/core/visualization/image.py).
+# Modified: the boxes are returned as y1, x1, y2, x2, with labels and scores.
+# Copyright 2018-2023 OpenMMLab. Apache License 2.0, see configs/LICENSE.
 import numpy as np
 from mmdet.apis import inference_detector
 from mmdet2trt.apis import create_wrap_detector
