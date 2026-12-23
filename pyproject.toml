@@ -3,8 +3,9 @@ line-length = 88
 target-version = "py312"
 extend-exclude = ["configs"]
 
-# The benchmark also runs in the Python 3.8 environment of v0-legacy.
+# These also run in the Python 3.8 environment of v0-legacy.
 [tool.ruff.per-file-target-version]
+"evaluation/replay.py" = "py38"
 "scripts/bench_tracker.py" = "py38"
 
 [tool.ruff.lint]
