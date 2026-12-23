@@ -2,14 +2,13 @@
 
 import copy
 import json
-import sys
 import types
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from evaluation import runner, update
+from evaluation import update
 from evaluation.drops import differences, drops, main
 from evaluation.replay import new_session, replay
 from evaluation.runner import load_settings, measure, prepare
@@ -328,46 +327,9 @@ def test_every_scene_has_30_frames_per_second_but_low_fps() -> None:
     }
 
 
-def _car_frames(count: int) -> list[tuple]:
-    """Two frames with a car, then `count` frames without it."""
-    return [_car(100), _car(100)] + [NOTHING] * count
+def test_the_replayed_program_gets_no_detections_on_skipped_frames() -> None:
+    settings = {**SETTINGS, "skip_frame": 2}
 
-
-@pytest.mark.parametrize("fps, drawn", [(30, 4), (5, 1)])
-def test_the_new_tracker_runs_at_the_frame_rate_of_the_scene(
-    fps: float, drawn: int
-) -> None:
-    """Shown from the second detection on, and lost for 0.1 s at most."""
-    frames = _car_frames(10)
-
-    reported, error = runner.follow(frames, fps, skip_frame=0)
-
-    assert error is None
-    assert sum(len(ids) for ids, _, _ in reported) == drawn
-
-
-def test_the_new_tracker_gets_no_detections_on_skipped_frames() -> None:
-    reported, _ = runner.follow([_car(100)] * 6, 30, skip_frame=2)
+    reported, _ = replay(import_inference(), [_car(100)] * 6, settings)
 
     assert [len(ids) for ids, _, _ in reported] == [0, 0, 0, 1, 1, 1]
-
-
-def test_the_runner_can_measure_the_new_tracker(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["runner", "--new"])
-
-    runner.main()
-
-    assert "| **total** |" in capsys.readouterr().out
-
-
-def test_the_new_tracker_is_only_measured_in_this_tree(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        sys, "argv", ["runner", "--new", "--tree", ".", "--python", "x"]
-    )
-
-    with pytest.raises(SystemExit):
-        runner.main()

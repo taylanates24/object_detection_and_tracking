@@ -307,7 +307,7 @@ def _slow(rng: np.random.RandomState) -> list[Trajectory]:
     ]
 
 
-_BROKEN_BOX: Box = (300.0, 300.0, 380.0, 299.0)  # x2 = x1 - 1: no area for calc_iou
+_BROKEN_BOX: Box = (300.0, 300.0, 380.0, 299.0)  # x2 = x1 - 1: no area
 _DENSE = _traffic(16, 5, life=(50, 80), frames=80)
 _CALM = Noise(jitter=0.02)
 

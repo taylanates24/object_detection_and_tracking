@@ -1,15 +1,13 @@
 """Measure a tracker on BDD100K MOT labels, with detections made from the labels.
 
     python -m evaluation.bdd100k_eval run --labels DIR --noise normal --out A.json
-    python -m evaluation.bdd100k_eval run --labels DIR --noise normal --new --out B.json
     python -m evaluation.bdd100k_eval compare A.json B.json
 
 DIR holds one label file per video, and `--videos` can name a list of them, one name
-per line. `run` measures the tracker of the program; `--new` that of
-`tracking.Tracker`, and `--tree` with `--python` that of another source tree. The
-detections are noisy labels, so the scores compare trackers with each other; they are
-not the accuracy of the program on video. Outputs hold numbers derived from the
-labels: keep them out of the repository.
+per line. `run` measures the tracker of the program, and with `--tree` and `--python`
+that of another source tree. The detections are noisy labels, so the scores compare
+trackers with each other; they are not the accuracy of the program on video. Outputs
+hold numbers derived from the labels: keep them out of the repository.
 """
 
 import argparse
@@ -20,7 +18,7 @@ import platform
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, fields
+from dataclasses import fields
 from functools import partial
 from pathlib import Path
 
@@ -37,9 +35,8 @@ from evaluation.bdd100k import (
 from evaluation.bootstrap import ALL, METRICS, paired_difference, scores
 from evaluation.metrics import Counts
 from evaluation.replay import replay
-from evaluation.runner import KEEP_LOST, ROOT, follow, in_tree, load_settings
+from evaluation.runner import ROOT, in_tree, load_settings
 from tests.golden.harness import import_inference
-from tracking import TrackerConfig
 
 SEEDS = {"normal": 0, "hard": 1000}  # plus the position of the video in the list
 
@@ -51,17 +48,11 @@ def _prepare(path: Path, profile: str, position: int) -> tuple[list, list]:
     return frames, [tuple(detections) for detections in found]
 
 
-def _track(inputs: list, args: argparse.Namespace, settings: dict) -> tuple:
-    if args.new:
-        return follow(inputs, args.fps, settings["skip_frame"])
-    return replay(import_inference(), inputs, settings, args.fps)
-
-
 def _measure(job: tuple, args: argparse.Namespace, settings: dict) -> dict:
     """Run one video in this process."""
     position, path = job
     frames, inputs = _prepare(path, args.noise, position)
-    reported, error = _track(inputs, args, settings)
+    reported, error = replay(import_inference(), inputs, settings, args.fps)
     return _video(path.stem, frames, reported, error)
 
 
@@ -110,9 +101,6 @@ def _commit() -> str:
 
 
 def _tracker(args: argparse.Namespace, settings: dict) -> dict:
-    if args.new:
-        used = {**asdict(TrackerConfig()), "keep_lost": KEEP_LOST}
-        return {"which": "tracking.Tracker", "settings": used, "fps": args.fps}
     which = "program" if args.tree is None else "program of another tree"
     return {"which": which, "settings": settings, "fps": args.fps}
 
@@ -231,9 +219,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     one.add_argument("--fps", type=float, default=5.0, help="of the labelled frames")
     one.add_argument("--jobs", type=int, default=4, help="processes")
     one.add_argument("--official-val", action="store_true", help="allow a val folder")
-    other = one.add_mutually_exclusive_group()
-    other.add_argument("--new", action="store_true", help="measure tracking.Tracker")
-    other.add_argument("--tree", type=Path, help="measure the tracker of this tree")
+    one.add_argument("--tree", type=Path, help="measure the tracker of this tree")
     one.add_argument("--python", help="the interpreter for --tree")
     two = commands.add_parser("compare", help="paired difference of two runs")
     two.set_defaults(handler=compare)

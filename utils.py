@@ -2,35 +2,6 @@ import cv2
 import numpy as np
 
 
-def calc_iou(bboxes1: np.ndarray, bboxes2: np.ndarray) -> np.ndarray:
-    """Calculate the intersection over union of two bounding box arrays, vectorized.
-
-    Args:
-        bboxes1 (np.ndarray): The first array of bounding boxes.
-        bboxes2 (np.ndarray): The second array of bounding boxes.
-
-    Returns:
-        np.ndarray: The intersection over union of every pair.
-    """
-    x11, y11, x12, y12 = np.split(bboxes1, 4, axis=1)
-    x21, y21, x22, y22 = np.split(bboxes2, 4, axis=1)
-    xA = np.maximum(x11, np.transpose(x21))
-    yA = np.maximum(y11, np.transpose(y21))
-    xB = np.minimum(x12, np.transpose(x22))
-    yB = np.minimum(y12, np.transpose(y22))
-    interArea = np.maximum((xB - xA + 1), 0) * np.maximum((yB - yA + 1), 0)
-    boxAArea = (x12 - x11 + 1) * (y12 - y11 + 1)
-    boxBArea = (x22 - x21 + 1) * (y22 - y21 + 1)
-
-    union = boxAArea + np.transpose(boxBArea) - interArea
-    # a pair without any area has an IoU of 0, the other pairs keep theirs
-    iou: np.ndarray = np.divide(
-        interArea, union, out=np.zeros(union.shape), where=union > 0
-    )
-
-    return iou
-
-
 def draw_boxes(  # noqa: PLR0913 -- becomes a config object in the rewrite
     img: np.ndarray,
     box: list[float],
