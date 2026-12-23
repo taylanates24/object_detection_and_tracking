@@ -32,7 +32,7 @@ def drop_boxes_that_are_not_finite(
 def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     z_box: list[np.ndarray],
     unmatched_dets: np.ndarray,
-    x_box: list[list[int]],
+    x_box: list[list[float]],
     tracker_list: list[Tracker],
     track_ids: Iterator[int],
     labels: list[int],
@@ -43,7 +43,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
     Args:
         z_box (list[np.ndarray]): Detection bounding boxes.
         unmatched_dets (np.ndarray): The array of unmatched (new) detections.
-        x_box (list[list[int]]): The bounding boxes coming from trackers.
+        x_box (list[list[float]]): The bounding boxes coming from trackers.
         tracker_list (list[Tracker]): The list of tracker objects.
         track_ids (Iterator[int]): Gives the ID of every new track.
         labels (list[int]): The labels of detected object in the image.
@@ -77,7 +77,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
 def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker is rewritten
     matched: np.ndarray,
     z_box: list[np.ndarray],
-    x_box: list[list[int]],
+    x_box: list[list[float]],
     tracker_list: list[Tracker],
     labels: np.ndarray,
     scores: np.ndarray,
@@ -89,7 +89,7 @@ def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker i
     Args:
         matched (np.ndarray): The array of matched trackers and detections.
         z_box (list[np.ndarray]): Detection bounding boxes.
-        x_box (list[list[int]]): Tracker bounding boxes
+        x_box (list[list[float]]): Tracker bounding boxes
         tracker_list (list[Tracker]): The list of tracker objects.
         labels (np.ndarray): The labels of detected object in the image.
         scores (np.ndarray): The confidence scores of detected object in the image.
@@ -117,13 +117,13 @@ def process_matched_detections(  # noqa: PLR0913 -- goes away when the tracker i
 
 
 def process_unmatched_trackers(
-    unmatched_trks: np.ndarray, x_box: list[list[int]], tracker_list: list[Tracker]
+    unmatched_trks: np.ndarray, x_box: list[list[float]], tracker_list: list[Tracker]
 ) -> None:
     """Checks the unmatched trackers state and predicts new location of objects.
 
     Args:
         unmatched_trks (np.ndarray): Indices of the trackers without a detection.
-        x_box (list[list[int]]): Tracker bounding boxes, updated in place.
+        x_box (list[list[float]]): Tracker bounding boxes, updated in place.
         tracker_list (list[Tracker]): The list of tracker objects.
     """
     for trk_idx in unmatched_trks:
@@ -137,12 +137,12 @@ def process_unmatched_trackers(
 
 
 def assign_detections_to_trackers(
-    trackers: list[list[int]], detections: list[np.ndarray], iou_thr: float = 0.3
+    trackers: list[list[float]], detections: list[np.ndarray], iou_thr: float = 0.3
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Matches the detections and the trackers using the Hungarian algorithm.
 
     Args:
-        trackers (list[list[int]]): Bounding boxes of the trackers.
+        trackers (list[list[float]]): Bounding boxes of the trackers.
         detections (list[np.ndarray]): The bounding boxes of detected objects in
             the frame.
         iou_thr (float, optional): The IOU threshold. This is used to match
