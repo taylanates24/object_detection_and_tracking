@@ -331,3 +331,16 @@ def test_a_name_without_a_video_format_stops_the_program(tmp_path: Path) -> None
         inference.run(config, lambda section: Detector())
 
     assert out.read_bytes() == b"notes"
+
+
+@pytest.mark.parametrize("fps", [5, 25, 29.97, 60])
+def test_the_video_is_written_at_the_frame_rate_of_the_input(
+    tmp_path: Path, fps: float
+) -> None:
+    _make_video(tmp_path / "in.mp4", fps)
+
+    inference.run(read_config(_write_config(tmp_path)), lambda section: Detector())
+
+    capture = cv2.VideoCapture(str(tmp_path / "out.mp4"))
+    assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(fps)
+    capture.release()
