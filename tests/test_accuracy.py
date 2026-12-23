@@ -162,12 +162,13 @@ def test_other_differences_are_reported(recorded: dict) -> None:
     del other["scenes"]["slow"]
     other["scenes"]["new"] = other["scenes"]["jitter"]
     other["settings"]["max_age"] = 5
-    other["scenes"]["rush"]["error"] = None
+    other["scenes"]["rush"]["error"] = "ValueError in frame 7"
     lines = differences(recorded, other)
     assert "settings max_age: 3 -> 5" in lines
     assert "slow: recorded, but not measured any more" in lines
     assert "new: measured, but not recorded yet" in lines
-    assert f"rush error: {recorded['scenes']['rush']['error']} -> None" in lines
+    before = recorded["scenes"]["rush"]["error"]
+    assert f"rush error: {before} -> ValueError in frame 7" in lines
 
 
 def test_update_records_the_measured_values(

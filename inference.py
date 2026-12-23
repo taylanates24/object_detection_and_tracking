@@ -1,6 +1,7 @@
 import argparse
+import itertools
 import time
-from collections import deque
+from collections.abc import Iterator
 
 import cv2
 import numpy as np
@@ -24,7 +25,7 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
     max_age: int,
     min_hits: int,
     tracker_list: list,
-    track_id_list: deque,
+    track_ids: Iterator[int],
     colors: list[tuple[int]],
     num_skip_frame: int,
     iou_thr: float = 0.3,
@@ -40,7 +41,7 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
         min_hits (int): If a detection show up min_hits time, a tracker
             will be assignet to that detection.
         tracker_list (List): The list of tracker objects.
-        track_id_list (deque): The list of tracker IDs.
+        track_ids (Iterator[int]): Gives the ID of every new track.
         colors (List[Tuple[int]]): The colors of each classes in the dataset.
         num_skip_frame (int): Number of frames which passes the detection,
             only goes to tracker.
@@ -75,7 +76,7 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
 
     if len(unmatched_dets) > 0:
         process_unmatched_detections(
-            z_box, unmatched_dets, x_box, tracker_list, track_id_list, labels, scores
+            z_box, unmatched_dets, x_box, tracker_list, track_ids, labels, scores
         )
 
     if len(unmatched_trks) > 0:
@@ -89,13 +90,6 @@ def process_frame(  # noqa: C901, PLR0913 -- split up in the tracker rewrite
             img = draw_boxes(
                 img, x_cv2, 2, detector.detector.CLASSES, label, score, colors
             )
-
-    deleted_tracks = filter(lambda x: x.no_losses > max_age, tracker_list)
-
-    for trk in deleted_tracks:
-        track_id_list.append(trk.id)
-        if len(track_id_list) > 50:
-            del track_id_list[0]
 
     tracker_list = [x for x in tracker_list if x.no_losses <= max_age]
 
@@ -117,7 +111,7 @@ if __name__ == "__main__":
     frame_count = 0
     tracker_list = []
 
-    track_id_list = deque(list(range(30)))
+    track_ids = itertools.count()
 
     colors = [
         (255, 255, 0),
@@ -174,7 +168,7 @@ if __name__ == "__main__":
             max_age=opt["tracker"]["max_age"],
             min_hits=opt["tracker"]["min_hits"],
             tracker_list=tracker_list,
-            track_id_list=track_id_list,
+            track_ids=track_ids,
             colors=colors,
             num_skip_frame=opt["tracker"]["skip_frame"],
             iou_thr=opt["tracker"]["iou_thr"],

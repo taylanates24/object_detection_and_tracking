@@ -1,4 +1,4 @@
-from collections import deque
+from collections.abc import Iterator
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -34,7 +34,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
     unmatched_dets: np.ndarray,
     x_box: list[list[int]],
     tracker_list: list[Tracker],
-    track_id_list: deque[int],
+    track_ids: Iterator[int],
     labels: list[int],
     scores: np.ndarray,
 ) -> None:
@@ -45,7 +45,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
         unmatched_dets (np.ndarray): The array of unmatched (new) detections.
         x_box (list[list[int]]): The bounding boxes coming from trackers.
         tracker_list (list[Tracker]): The list of tracker objects.
-        track_id_list (deque[int]): The list of tracker IDs.
+        track_ids (Iterator[int]): Gives the ID of every new track.
         labels (list[int]): The labels of detected object in the image.
         scores (np.ndarray): The confidence scores of detected object in the image.
     """
@@ -67,7 +67,7 @@ def process_unmatched_detections(  # noqa: PLR0913 -- goes away when the tracker
         x_state = tmp_trk.x_state.T[0].tolist()
         x_state = [x_state[0], x_state[2], x_state[4], x_state[6]]
         tmp_trk.box = x_state
-        tmp_trk.id = track_id_list.popleft()  # assign an ID for the tracker
+        tmp_trk.id = next(track_ids)
         tracker_list.append(tmp_trk)
         x_box.append(x_state)
         tmp_trk.label = label
