@@ -68,17 +68,17 @@ def test_the_bad_boxes_reach_the_tracker_input() -> None:
 def test_the_runner_reports_what_is_drawn() -> None:
     session = Session(import_inference(), {**SETTINGS, "min_hits": 2})
     for number in (0, 1):  # not matched often enough yet
-        ids, boxes = session.step(number, _car(100))
-        assert (ids.tolist(), boxes.shape) == ([], (0, 4))
-    ids, boxes = session.step(2, _car(100))
-    assert ids.tolist() == [0]
+        ids, boxes, labels = session.step(number, _car(100))
+        assert (ids.tolist(), boxes.shape, labels.shape) == ([], (0, 4), (0,))
+    ids, boxes, labels = session.step(2, _car(100))
+    assert (ids.tolist(), labels.tolist()) == ([0], [2])
     assert boxes[0] == pytest.approx([100, 100, 180, 180], abs=1)
 
 
 def test_the_predicted_box_of_a_lost_object_is_reported_until_max_age() -> None:
     frames = [_car(100)] * 2 + [NOTHING] * 4  # max_age is 3
     reported, error = replay(import_inference(), frames, SETTINGS)
-    assert [ids.tolist() for ids, _ in reported] == [[], [0], [0], [0], [0], []]
+    assert [ids.tolist() for ids, _, _ in reported] == [[], [0], [0], [0], [0], []]
     assert error is None
 
 
@@ -94,7 +94,7 @@ def test_after_a_crash_nothing_is_reported(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(inference, "process_frame", fail_in_frame_2)
     reported, error = replay(inference, [_car(100)] * 5, SETTINGS)
     # a new track is drawn from its second frame on
-    assert [len(ids) for ids, _ in reported] == [0, 1, 0, 0, 0]
+    assert [len(ids) for ids, _, _ in reported] == [0, 1, 0, 0, 0]
     assert error == "ValueError in frame 2"
 
 
@@ -288,13 +288,13 @@ def test_the_new_tracker_runs_at_the_frame_rate_of_the_scene(
     reported, error = runner.follow(frames, fps, skip_frame=0)
 
     assert error is None
-    assert sum(len(ids) for ids, _ in reported) == drawn
+    assert sum(len(ids) for ids, _, _ in reported) == drawn
 
 
 def test_the_new_tracker_gets_no_detections_on_skipped_frames() -> None:
     reported, _ = runner.follow([_car(100)] * 6, 30, skip_frame=2)
 
-    assert [len(ids) for ids, _ in reported] == [0, 0, 0, 1, 1, 1]
+    assert [len(ids) for ids, _, _ in reported] == [0, 0, 0, 1, 1, 1]
 
 
 def test_the_runner_can_measure_the_new_tracker(
