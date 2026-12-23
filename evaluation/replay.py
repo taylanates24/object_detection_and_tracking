@@ -1,8 +1,8 @@
 """Feed detections to `inference.process_frame` and record the boxes it draws.
 
 The output of the tracker is what it gives the user for a frame: the drawn boxes,
-each with the id of its track. This includes the predicted boxes of lost objects
-and excludes tracks that are no longer drawn.
+each with the id and the class of its track. This includes the predicted boxes of
+lost objects and excludes tracks that are no longer drawn.
 
 Only NumPy and syntax that Python 3.8 accepts, so that a tree which needs that
 version, such as `v0-legacy`, can be run with this file as a script:
@@ -57,8 +57,8 @@ class Session:
         self.tracks: list = []
         self.track_ids = id_source(inference)
 
-    def step(self, number: int, detections: tuple) -> tuple[np.ndarray, np.ndarray]:
-        """Process one frame and return the ids and the boxes that were drawn."""
+    def step(self, number: int, detections: tuple) -> tuple:
+        """Process one frame; return the ids, boxes and classes that were drawn."""
         self.feed.detections = detections
         drawn: list = []
 
@@ -84,19 +84,20 @@ class Session:
         shown = [by_box[id(box)] for box in drawn]
         ids = np.array([track.id for track in shown], dtype=int)
         boxes = np.array([track.box for track in shown], dtype=float)
-        return ids, boxes.reshape(-1, 4)
+        labels = np.array([track.label for track in shown], dtype=int)
+        return ids, boxes.reshape(-1, 4), labels
 
 
 def replay(
     inference: types.ModuleType, frames: list[tuple], settings: dict
-) -> tuple[list[tuple[np.ndarray, np.ndarray]], str | None]:
+) -> tuple[list[tuple], str | None]:
     """Run a video; return the output of every frame and the error, if there was one.
 
     If the tracker raises, the program would stop there: nothing is reported for
     that frame and the ones after it.
     """
     session = Session(inference, settings)
-    nothing = (np.zeros(0, dtype=int), np.zeros((0, 4)))
+    nothing = (np.zeros(0, dtype=int), np.zeros((0, 4)), np.zeros(0, dtype=int))
     reported: list = []
     for number, detections in enumerate(frames):
         try:
@@ -128,10 +129,12 @@ def _read_frames(data: np.lib.npyio.NpzFile, scene: str) -> list[tuple]:
 
 
 def _output_arrays(scene: str, reported: list, error: str | None) -> dict:
+    ids, boxes, labels = (np.concatenate(part) for part in zip(*reported))
     return {
-        f"{scene}/ids": np.concatenate([ids for ids, _ in reported]),
-        f"{scene}/boxes": np.concatenate([boxes for _, boxes in reported]),
-        f"{scene}/offsets": np.cumsum([0] + [len(ids) for ids, _ in reported]),
+        f"{scene}/ids": ids,
+        f"{scene}/boxes": boxes,
+        f"{scene}/labels": labels,
+        f"{scene}/offsets": np.cumsum([0] + [len(frame[0]) for frame in reported]),
         f"{scene}/error": np.array(error or ""),
     }
 

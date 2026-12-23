@@ -81,7 +81,7 @@ def follow(frames: list[tuple], fps: float, skip_frame: int) -> tuple[list, str 
             # `detector.py` returns float32
             found = Detections(boxes.astype(np.float32), scores, labels)
         shown = tracker.update(found, 1 / fps).visible(KEEP_LOST)
-        reported.append((shown.ids, shown.boxes))
+        reported.append((shown.ids, shown.boxes, shown.labels))
     return reported, None
 
 
@@ -104,17 +104,17 @@ def _input_arrays(scene: str, frames: list[tuple]) -> dict:
 
 
 def _read_output(data: np.lib.npyio.NpzFile, scene: str) -> tuple[list, str | None]:
-    ids, boxes, offsets = (
-        data[f"{scene}/{name}"] for name in ("ids", "boxes", "offsets")
+    ids, boxes, labels, offsets = (
+        data[f"{scene}/{name}"] for name in ("ids", "boxes", "labels", "offsets")
     )
     spans = [
         slice(start, end) for start, end in zip(offsets[:-1], offsets[1:], strict=True)
     ]
     error = str(data[f"{scene}/error"]) or None
-    return [(ids[span], boxes[span]) for span in spans], error
+    return [(ids[span], boxes[span], labels[span]) for span in spans], error
 
 
-def _in_tree(
+def in_tree(
     tree: Path, python: str, scenes: dict[str, list], settings: dict
 ) -> Outputs:
     """Run `replay.py` with another interpreter on the tracker of another tree."""
@@ -144,7 +144,7 @@ def _score(true: list[Truth], reported: list) -> Counts:
     return count(
         [
             Frame(objects.ids, objects.boxes, ids, boxes)
-            for objects, (ids, boxes) in zip(true, reported, strict=True)
+            for objects, (ids, boxes, _) in zip(true, reported, strict=True)
         ]
     )
 
@@ -202,7 +202,7 @@ def main() -> None:
         parser.error("--new measures the tracker of this tree only")
     replayer = _with_new_tracker if args.new else _in_this_python
     if args.tree is not None:
-        replayer = partial(_in_tree, args.tree.resolve(), args.python)
+        replayer = partial(in_tree, args.tree.resolve(), args.python)
     print(table(measure(replayer)))
 
 
