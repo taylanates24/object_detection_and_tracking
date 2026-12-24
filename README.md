@@ -97,9 +97,13 @@ Set the paths of the model and the video in `inference.yaml`; a relative path is
 ```bash
 pip install -r requirements-export.txt -c constraints.txt
 python -m export.to_onnx --checkpoint model.pth --output model.onnx
+python -m export.to_fp16 --input model.onnx --output model_fp16.onnx \
+    --model models/yolox_x.yaml --image frame.jpg
 ```
 
 The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes).
+
+The second command writes an FP16 copy for TensorRT 11, which takes the precision from the model. The decoding of the boxes stays FP32. The image is a picture like those the model will see: the converter runs the model on it to find the values that FP16 cannot hold.
 
 `detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. The part that runs the model is not written yet, so the program does not use this detector.
 
@@ -175,7 +179,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
 detection/             the detector for exported models
-export/                the YOLOX network and its export to ONNX
+export/                the YOLOX network, its export to ONNX and the FP16 copy
 models/                what each model takes and gives
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests

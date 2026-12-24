@@ -67,9 +67,9 @@ files = [
 python_version = "3.12"
 strict = true
 
-# scipy and yaml come without type information here.
+# scipy, yaml and modelopt come without type information here.
 [[tool.mypy.overrides]]
-module = ["scipy.*", "yaml"]
+module = ["modelopt.*", "scipy.*", "yaml"]
 ignore_missing_imports = true
 
 # Only the packages of the model tell the types in `detector.py`.
