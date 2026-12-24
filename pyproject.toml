@@ -34,13 +34,15 @@ omit = [
     "convert_tensorrt.py",  # needs a CUDA device
 ]
 
-# The threshold covers the tracker core and the program; `detector.py` needs a model.
+# The threshold covers the tracker core, the detector and the program;
+# `detector.py` needs a model.
 # To see every file:
 # coverage report --include="*" --fail-under=0
 [tool.coverage.report]
 show_missing = true
 fail_under = 90
 include = [
+    "detection/*.py",
     "tracking/*.py",
     "config.py",
     "config_checks.py",
@@ -59,6 +61,7 @@ files = [
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",
+    "detection",
     "tracking",
 ]
 python_version = "3.12"

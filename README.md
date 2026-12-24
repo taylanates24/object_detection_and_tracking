@@ -144,7 +144,7 @@ The tracker was designed and written for this project. "First version" is the co
 
 Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose. The tests that need PyTorch run in a second job, `export`.
 
-The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core, the `tracking/` package, and for the program: `config.py`, `config_checks.py`, `drawing.py`, `inference.py` and `video.py`.
+The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core (`tracking/`), the detector (`detection/`) and the program: `config.py`, `config_checks.py`, `drawing.py`, `inference.py` and `video.py`.
 
 The title rule of the golden files also covers the accuracy baseline, `evaluation/baseline.json`.
 
@@ -172,7 +172,9 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
+detection/             the detector for exported models
 export/                the YOLOX network and its export to ONNX
+models/                what each model takes and gives
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
