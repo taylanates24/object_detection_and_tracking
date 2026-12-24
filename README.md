@@ -161,6 +161,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
+export/                the YOLOX network
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
@@ -206,6 +207,8 @@ Papers:
 2) [Simple Online and Realtime Tracking](https://arxiv.org/abs/1602.00763)
 
 3) [BoT-SORT: Robust Associations Multi-Pedestrian Tracking](https://arxiv.org/abs/2206.14651)
+
+4) [YOLOX: Exceeding YOLO Series in 2021](https://arxiv.org/abs/2107.08430), the network in `export/yolox.py`
 
 Repositories:
 
