@@ -2,5 +2,7 @@
 *mp4
 *pyc
 *pth
+*onnx
+*onnx.data
 *zip
 .coverage

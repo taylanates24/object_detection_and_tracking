@@ -90,6 +90,17 @@ The program stops with a message before it loads the model if a key of the confi
 
 Set the paths of the model and the video in `inference.yaml`; a relative path is taken from the folder you run the program in. Run as a script, `python inference.py --infer_cfg inference.yaml`, the program uses the TensorRT detector of `detector.py` (see Status above).
 
+### Export the model to ONNX
+
+`export/yolox.py` is the YOLOX network, written for this project; it loads a checkpoint of mmdetection, and no code of mmdetection is needed. With Python 3.12, on the CPU:
+
+```bash
+pip install -r requirements-export.txt -c constraints.txt
+python -m export.to_onnx --checkpoint model.pth --output model.onnx
+```
+
+The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes). Nothing runs this file in the program yet.
+
 ## How it works
 
 The papers and repositories behind this code are listed under [Credits](#credits).
@@ -161,7 +172,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
-export/                the YOLOX network
+export/                the YOLOX network and its export to ONNX
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
