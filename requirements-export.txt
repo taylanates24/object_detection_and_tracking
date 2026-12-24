@@ -5,4 +5,7 @@
 torch==2.16.0
 onnx==1.21.0
 onnxscript==0.7.2
-onnxruntime==1.30.0
+# ModelOpt needs the GPU build of ONNX Runtime on Linux; it runs on the CPU too. Do not
+# install the package onnxruntime next to it: both write the same module.
+onnxruntime-gpu==1.30.0
+nvidia-modelopt[onnx]==0.49.0
