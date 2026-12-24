@@ -1,0 +1,8 @@
+# Python 3.12. To export a trained model (the export/ package) and to test that.
+# For a PyTorch without CUDA, install it first from its CPU index:
+#   pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+-r requirements-dev.txt
+torch==2.16.0
+onnx==1.21.0
+onnxscript==0.7.2
+onnxruntime==1.30.0

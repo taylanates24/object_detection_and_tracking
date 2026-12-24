@@ -90,6 +90,17 @@ The program stops with a message before it loads the model if a key of the confi
 
 Set the paths of the model and the video in `inference.yaml`; a relative path is taken from the folder you run the program in. Run as a script, `python inference.py --infer_cfg inference.yaml`, the program uses the TensorRT detector of `detector.py` (see Status above).
 
+### Export the model to ONNX
+
+`export/yolox.py` is the YOLOX network, written for this project; it loads a checkpoint of mmdetection, and no code of mmdetection is needed. With Python 3.12, on the CPU:
+
+```bash
+pip install -r requirements-export.txt -c constraints.txt
+python -m export.to_onnx --checkpoint model.pth --output model.onnx
+```
+
+The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes). Nothing runs this file in the program yet.
+
 ## How it works
 
 The papers and repositories behind this code are listed under [Credits](#credits).
@@ -131,7 +142,7 @@ The tracker was designed and written for this project. "First version" is the co
 
 ## Checks
 
-Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose.
+Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose. The tests that need PyTorch run in a second job, `export`.
 
 The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core, the `tracking/` package, and for the program: `config.py`, `drawing.py`, `inference.py` and `video.py`.
 
@@ -161,6 +172,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
+export/                the YOLOX network and its export to ONNX
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
@@ -207,6 +219,8 @@ Papers:
 
 3) [BoT-SORT: Robust Associations Multi-Pedestrian Tracking](https://arxiv.org/abs/2206.14651)
 
+4) [YOLOX: Exceeding YOLO Series in 2021](https://arxiv.org/abs/2107.08430), the network in `export/yolox.py`
+
 Repositories:
 
 The first version of this project (`v0-legacy`) adapted code from these repositories. The tracker in `tracking/` was designed and written for this project from the papers above.
@@ -216,5 +230,7 @@ The first version of this project (`v0-legacy`) adapted code from these reposito
 2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` of the first version that assigned detections to trackers closely followed the structure of the one there.
 
 The program still uses code from [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
+
+`export/yolox.py` was written for this project. Its layer names and structure follow the YOLOX of mmdetection, so that the checkpoints of mmdetection load into it; it contains no code of mmdetection.
 
 `docker/Dockerfile` is partly adapted from the one in [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0). The licence file of that project, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).
