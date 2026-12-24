@@ -107,6 +107,17 @@ The second command writes an FP16 copy for TensorRT 11, which takes the precisio
 
 `detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. The part that runs the model is not written yet, so the program does not use this detector.
 
+### Average precision
+
+`evaluation/detection_ap.py` measures an exported model on images whose labels are in the COCO format, with pycocotools and the classes matched by their names:
+
+```bash
+python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx \
+    --labels labels.json --images images
+```
+
+It refuses the official validation split unless `--official-val` is given. It runs the model with ONNX Runtime on the CPU, so it is slow on large sets.
+
 ## How it works
 
 The papers and repositories behind this code are listed under [Credits](#credits).
@@ -181,7 +192,7 @@ tracking/              the tracker: Kalman filter, matching, the life of the tra
 detection/             the detector for exported models
 export/                the YOLOX network, its export to ONNX and the FP16 copy
 models/                what each model takes and gives
-evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation
+evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
 config.py, video.py, drawing.py    its config file, its video files and its drawing

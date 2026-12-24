@@ -67,9 +67,9 @@ files = [
 python_version = "3.12"
 strict = true
 
-# scipy, yaml and modelopt come without type information here.
+# These come without type information here.
 [[tool.mypy.overrides]]
-module = ["modelopt.*", "scipy.*", "yaml"]
+module = ["modelopt.*", "onnxruntime", "pycocotools.*", "scipy.*", "yaml"]
 ignore_missing_imports = true
 
 # Only the packages of the model tell the types in `detector.py`.

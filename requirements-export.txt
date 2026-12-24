@@ -1,4 +1,5 @@
-# Python 3.12. To export a trained model (the export/ package) and to test that.
+# Python 3.12. To export a trained model (the export/ package), to measure its average
+# precision and to test both.
 # For a PyTorch without CUDA, install it first from its CPU index:
 #   pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
 -r requirements-dev.txt
@@ -9,3 +10,5 @@ onnxscript==0.7.2
 # install the package onnxruntime next to it: both write the same module.
 onnxruntime-gpu==1.30.0
 nvidia-modelopt[onnx]==0.49.0
+# The average precision of evaluation/detection_ap.py
+pycocotools==2.0.11
