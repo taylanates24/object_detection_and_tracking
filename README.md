@@ -231,4 +231,6 @@ The first version of this project (`v0-legacy`) adapted code from these reposito
 
 The program still uses code from [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
 
+`export/yolox.py` was written for this project. Its layer names and structure follow the YOLOX of mmdetection, so that the checkpoints of mmdetection load into it; it contains no code of mmdetection.
+
 `docker/Dockerfile` is partly adapted from the one in [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0). The licence file of that project, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).
