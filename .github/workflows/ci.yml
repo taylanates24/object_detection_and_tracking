@@ -80,3 +80,35 @@ jobs:
           else
             echo "The base branch has no accuracy baseline."
           fi
+
+  # The tests of export/ need PyTorch, so they run here; `checks` skips them.
+  export:
+    name: export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
+
+      - name: Install, with PyTorch for the CPU only
+        id: install
+        run: |
+          python -m pip install "$(grep '^torch==' requirements-export.txt)" \
+            --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-export.txt -c constraints.txt
+
+      - name: Types of the export
+        run: mypy export
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pytest -rs
