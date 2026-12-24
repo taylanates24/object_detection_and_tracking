@@ -107,7 +107,7 @@ jobs:
           python -m pip install -r requirements-export.txt -c constraints.txt
 
       - name: Types of the export
-        run: mypy export
+        run: mypy export evaluation/detection_ap.py
 
       - name: Tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
