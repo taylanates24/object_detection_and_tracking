@@ -43,6 +43,7 @@ fail_under = 90
 include = [
     "tracking/*.py",
     "config.py",
+    "config_checks.py",
     "drawing.py",
     "inference.py",
     "video.py",
@@ -51,6 +52,7 @@ include = [
 [tool.mypy]
 files = [
     "config.py",
+    "config_checks.py",
     "drawing.py",
     "inference.py",
     "video.py",
