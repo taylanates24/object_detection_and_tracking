@@ -1,0 +1,56 @@
+"""`detection/detector.py`, with an engine that stands in for a model."""
+
+import numpy as np
+import pytest
+
+from detection.detector import ModelDetector
+from detection.model import ModelSpec
+from inference import Detector, process_frame
+from tracking import Tracker
+
+# 32 high, 64 wide: a swap of the two changes the input and the boxes
+MODEL = ModelSpec(("car", "bus"), 32, 64, "letterbox", 114, "bgr", 1, 0.65)
+
+
+class OneBus:
+    """Sees a bus at x 8..16 and y 4..8 of its input."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[int, ...]] = []
+
+    def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        self.seen.append(images.shape)
+        boxes = np.array([[[8, 4, 16, 8]]], dtype=np.float32)
+        return boxes, np.array([[[0.1, 0.9]]], dtype=np.float32)
+
+
+def test_an_image_goes_through_the_engine_and_its_box_comes_back() -> None:
+    engine = OneBus()
+    detector: Detector = ModelDetector(MODEL, engine, score_thr=0.4)
+
+    found = detector.detect(np.zeros((100, 400, 3), dtype=np.uint8))
+
+    assert engine.seen == [(1, 3, 32, 64)]
+    # the image is 0.16 times as large in the input: y1, x1, y2, x2
+    np.testing.assert_allclose(found.boxes, [[25, 50, 50, 100]])
+    assert found.labels.tolist() == [1]
+    assert detector.class_names == ("car", "bus")
+
+
+def test_the_tracker_follows_what_the_detector_finds() -> None:
+    detector = ModelDetector(MODEL, OneBus(), score_thr=0.4)
+    tracker = Tracker()
+    frame = np.zeros((100, 400, 3), dtype=np.uint8)
+
+    for _ in range(3):
+        tracks = process_frame(frame, detector, tracker, 0.1)
+
+    assert tracks.visible(0.1).ids.tolist() == [0]
+    np.testing.assert_allclose(tracks.visible(0.1).boxes, [[25, 50, 50, 100]])
+
+
+def test_a_model_of_another_number_of_classes_is_refused() -> None:
+    detector = ModelDetector(MODEL._replace(classes=("car",)), OneBus(), 0.4)
+
+    with pytest.raises(ValueError, match="2 scores for a box"):
+        detector.detect(np.zeros((32, 64, 3), dtype=np.uint8))

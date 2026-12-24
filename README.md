@@ -99,7 +99,9 @@ pip install -r requirements-export.txt -c constraints.txt
 python -m export.to_onnx --checkpoint model.pth --output model.onnx
 ```
 
-The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes). Nothing runs this file in the program yet.
+The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes).
+
+`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. The part that runs the model is not written yet, so the program does not use this detector.
 
 ## How it works
 
