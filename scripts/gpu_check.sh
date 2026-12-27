@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Run the GPU tests of a commit on this computer and post the result to the commit.
+#
+#   scripts/gpu_check.sh [--dry-run] [commit]
+#
+# CI has no GPU. The commit, HEAD if none is named, has to be the head of an open
+# pull request of this repository, not of a fork. Its tests run in a temporary
+# worktree, and the result is posted as the commit status "gpu-tests (RTX 4080)";
+# --dry-run prints the statuses instead. A skipped test counts as a failure. The
+# code of the commit runs on this computer: read a pull request before checking it.
+#
+# Needs git, gh (logged in, with push rights) and nvidia-smi, the packages of
+# requirements-export.txt and requirements-tensorrt.txt, and these variables:
+#
+#   SORT_GOLDEN_MODEL  the model of the model golden tests, see tests/golden/data/model
+#   SORT_GPU_ONNX      the FP32 ONNX file of YOLOX-x
+#   SORT_GPU_IMAGES    a folder of pictures to run the engines on
+#   PYTHON             the interpreter to run, python if not set
+#   GPU_LOCK_FILE      if set, the script stops while this file exists
+#   GPU_MAX_USED_MIB   the GPU memory in use that still counts as free, 500 if not set
+#
+# The FP16 copies of both models are made with the export.to_fp16 of the commit.
+
+set -euo pipefail
+
+readonly CONTEXT="gpu-tests (RTX 4080)"
+readonly PICTURE=tests/golden/data/model/images/traffic.jpg # for export.to_fp16
+PYTHON=${PYTHON:-python}
+
+dry_run=
+commit=HEAD
+sha=
+work=
+pending= # set once the status "pending" is posted
+finished= # set once the last status is posted
+failed=
+summary=
+
+die() {
+    echo "gpu_check: $*" >&2
+    exit 1
+}
+
+parse_arguments() {
+    local argument
+    for argument in "$@"; do
+        case $argument in
+        --dry-run) dry_run=yes ;;
+        -*) die "usage: scripts/gpu_check.sh [--dry-run] [commit]" ;;
+        *) commit=$argument ;;
+        esac
+    done
+}
+
+# The variables name files; make their paths absolute, the tests run elsewhere.
+check_files() {
+    local name
+    for name in SORT_GOLDEN_MODEL SORT_GPU_ONNX SORT_GPU_IMAGES; do
+        [ -n "${!name:-}" ] || die "set $name, see the top of this script"
+        [ -e "${!name}" ] || die "$name: there is no ${!name}"
+        export "$name=$(realpath "${!name}")"
+    done
+}
+
+check_tools() {
+    local tool
+    for tool in git gh nvidia-smi "$PYTHON"; do
+        [ -n "$(command -v "$tool")" ] || die "$tool is not installed"
+    done
+    PYTHON=$(command -v "$PYTHON")
+    [[ $PYTHON == /* ]] || PYTHON=$PWD/$PYTHON # it is run from another folder
+    "$PYTHON" -c "import tensorrt, cuda.bindings, onnx, onnxruntime, modelopt, \
+torch, pycocotools, pytest" || die "$PYTHON lacks a package that the GPU tests need"
+}
+
+check_gpu() {
+    local processes used mib most=${GPU_MAX_USED_MIB:-500}
+    if [ -n "${GPU_LOCK_FILE:-}" ] && [ -e "$GPU_LOCK_FILE" ]; then
+        die "the lock file $GPU_LOCK_FILE exists: the GPU is taken"
+    fi
+    processes=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader) ||
+        die "nvidia-smi failed"
+    [ -z "$processes" ] || die "the GPU is in use by the processes: ${processes//$'\n'/ }"
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits) ||
+        die "nvidia-smi failed"
+    # under WSL the list of processes may miss some, so the memory is checked too
+    for mib in $used; do
+        [[ $mib =~ ^[0-9]+$ ]] || die "nvidia-smi gives no memory in use: $used"
+        [ "$mib" -le "$most" ] || die "the GPU is in use: $mib MiB, more than $most"
+    done
+}
+
+# Print "own" or "fork" if an open pull request ends at the commit, else nothing.
+pull_request_of() {
+    local listed
+    listed=$(gh pr list --state open --limit 200 \
+        --json headRefOid,isCrossRepository) || die "cannot list the pull requests"
+    "$PYTHON" -c '
+import json, sys
+
+heads = [p for p in json.loads(sys.argv[1]) if p["headRefOid"] == sys.argv[2]]
+if heads:
+    print("fork" if any(p["isCrossRepository"] for p in heads) else "own")
+' "$listed" "$1"
+}
+
+check_commit() {
+    local found
+    sha=$(git rev-parse --verify --quiet "$commit^{commit}") ||
+        die "$commit is not a commit of this clone; fetch it first"
+    gh api --silent "repos/{owner}/{repo}/commits/$sha" ||
+        die "$sha is not on GitHub; push it first"
+    found=$(pull_request_of "$sha")
+    [ -n "$found" ] || die "$sha is not the head of an open pull request"
+    [ "$found" = own ] || die "$sha is from a fork; its code does not run here"
+}
+
+post() {
+    local state=$1 description=${2:0:140}
+    if [ -n "$dry_run" ]; then
+        echo "dry run, not posted: $state: $description"
+        return
+    fi
+    gh api --silent -X POST "repos/{owner}/{repo}/statuses/$sha" \
+        -f state="$state" -f context="$CONTEXT" -f description="$description"
+}
+
+cleanup() {
+    trap '' INT TERM
+    if [ -n "$pending" ] && [ -z "$finished" ]; then
+        post error "the run did not finish" ||
+            echo "gpu_check: the status of $sha is still pending" >&2
+    fi
+    if [ -n "$work" ]; then
+        git worktree remove --force "$work/tree" 2>/dev/null || true
+        rm -rf "$work"
+    fi
+}
+
+# Run a command in the worktree of the commit.
+in_tree() {
+    (cd "$work/tree" && "$@")
+}
+
+convert() {
+    in_tree "$PYTHON" -m export.to_fp16 --input "$1" --output "$2" \
+        --model "models/$3.yaml" --image "$PICTURE"
+}
+
+make_fp16_copies() {
+    convert "$SORT_GPU_ONNX" "$work/yolox_x_fp16.onnx" yolox_x
+    convert "$SORT_GOLDEN_MODEL" "$work/dfine_s_fp16.onnx" dfine_s
+    export SORT_GPU_ONNX_FP16="$work/yolox_x_fp16.onnx"
+    export SORT_GPU_DFINE_ONNX="$SORT_GOLDEN_MODEL"
+    export SORT_GPU_DFINE_ONNX_FP16="$work/dfine_s_fp16.onnx"
+    export SORT_GOLDEN_MODEL_FP16="$work/dfine_s_fp16.onnx"
+}
+
+# Run pytest with the arguments after the name; note the result in failed and summary.
+run_tests() {
+    local name=$1 code=0 counts
+    shift
+    in_tree "$PYTHON" -m pytest "$@" -rs -p no:cacheprovider \
+        --junitxml="$work/$name.xml" || code=$?
+    [ "$code" -le 1 ] || die "pytest stopped with code $code in the $name tests"
+    counts=$("$PYTHON" -c '
+import sys
+from xml.etree import ElementTree
+
+suite = ElementTree.parse(sys.argv[1]).find("testsuite")
+tests, errors, failures, skipped = (
+    int(suite.get(key)) for key in ("tests", "errors", "failures", "skipped")
+)
+passed = tests - errors - failures - skipped
+print(int(passed != tests or not tests), end=" ")
+print(f"{passed} passed, {failures + errors} failed, {skipped} skipped")
+' "$work/$name.xml")
+    if [ "$code" -ne 0 ] || [ "${counts%% *}" -ne 0 ]; then
+        failed=yes
+    fi
+    summary+="${summary:+; }$name: ${counts#* }"
+}
+
+finish() {
+    local state=success found
+    [ -z "$failed" ] || state=failure
+    echo "gpu_check: $state: $summary"
+    found=$(pull_request_of "$sha")
+    if [ "$found" != own ]; then
+        post error "the pull request no longer ends at this commit"
+        finished=yes
+        die "the pull request moved on during the run: check its new head"
+    fi
+    post "$state" "$summary"
+    finished=yes
+    [ -z "$failed" ]
+}
+
+main() {
+    parse_arguments "$@"
+    check_files
+    check_tools
+    [ -z "$(git status --porcelain)" ] || die "the working tree is not clean"
+    check_gpu
+    check_commit
+
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    work=$(mktemp -d)
+    git worktree add --quiet --detach "$work/tree" "$sha"
+    post pending "running the GPU tests"
+    pending=yes
+
+    make_fp16_copies
+    run_tests gpu -m gpu
+    run_tests golden -m "not gpu" tests/golden/model
+    finish
+}
+
+main "$@"
