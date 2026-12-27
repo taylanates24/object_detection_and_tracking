@@ -7,7 +7,7 @@ Follows the objects of a video from frame to frame and gives each one an id. The
 
 Fixing the bugs of the first version (2023) took the total HOTA on 13 synthetic scenes from 64.1 to 88.9, and the new design to 90.1. The scenes catch regressions; they do not measure accuracy on real video.
 
-**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The YOLOX-x TensorRT detector in `detector.py` has not been run with this version: its Docker image has Python 3.8, which this version does not support. A new TensorRT runner is planned. To run the original program, see [The first version](#the-first-version-2023).
+**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The YOLOX-x TensorRT detector in `detector.py` has not been run with this version: its Docker image has Python 3.8, which this version does not support. A new TensorRT runner is being written: [an engine](#run-it-with-tensorrt) can be built and run, and the program does not use it yet. To run the original program, see [The first version](#the-first-version-2023).
 
 ## Results on the synthetic scenes
 
@@ -105,7 +105,27 @@ The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, 
 
 The second command writes an FP16 copy for TensorRT 11, which takes the precision from the model. The decoding of the boxes stays FP32. The image is a picture like those the model will see: the converter runs the model on it to find the values that FP16 cannot hold.
 
-`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. The part that runs the model is not written yet, so the program does not use this detector.
+`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one.
+
+### Run it with TensorRT
+
+With an NVIDIA GPU and Python 3.12, tried with TensorRT 11.5 under WSL2:
+
+```bash
+pip install -r requirements-tensorrt.txt -c constraints.txt
+python -m export.build_engine --input model.onnx --output model.engine
+```
+
+```python
+from detection.detector import ModelDetector
+from detection.model import read_model
+from detection.trt_engine import TrtEngine
+
+model = read_model("models/yolox_x.yaml")
+detector = ModelDetector(model, TrtEngine("model.engine"), score_thr=0.4)
+```
+
+An engine runs only with the version of TensorRT that built it and on the kind of GPU it was built on, so build it on the machine that runs it, and load only engines you built yourself. The precision comes from the model: the FP16 copy gives an FP16 engine. TF32, which TensorRT allows for FP32 layers by default, is turned off so that an FP32 engine computes what the FP32 model says; `--tf32` leaves it on.
 
 ### Average precision
 
@@ -174,6 +194,8 @@ coverage run -m pytest       # tests
 coverage report              # threshold of the tracker and the program
 ```
 
+The tests of the TensorRT engine need a GPU, so CI does not run them. With `requirements-export.txt` and `requirements-tensorrt.txt` installed, `python -m pytest -m gpu -rs` runs them; [`tests/test_trt_engine.py`](tests/test_trt_engine.py) names the files the tests of the trained model need.
+
 ### Accuracy gate
 
 CI runs the tracker on small synthetic scenes and compares HOTA, IDF1 and MOTA with the recorded values. Objects move on simple paths and the detector errors are random, so the scores cannot be compared with published benchmarks.
@@ -190,7 +212,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
 detection/             the detector for exported models
-export/                the YOLOX network, its export to ONNX and the FP16 copy
+export/                the YOLOX network, its export to ONNX, the FP16 copy and the engine build
 models/                what each model takes and gives
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
