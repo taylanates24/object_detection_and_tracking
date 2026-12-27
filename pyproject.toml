@@ -58,6 +58,7 @@ files = [
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",
+    "scripts/bench_detector.py",
     "detection",
     "tracking",
 ]

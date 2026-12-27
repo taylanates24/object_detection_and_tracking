@@ -4,7 +4,8 @@ python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx 
     --labels labels.json --images folder
 
 The classes of the labels and of the model are matched by their names. pycocotools
-computes the average precision; the model runs with ONNX Runtime on the CPU.
+computes the average precision. `--onnx` runs the exported model with ONNX Runtime on
+the CPU; `--engine` runs a TensorRT engine of it on the GPU instead.
 """
 
 import argparse
@@ -17,9 +18,8 @@ import cv2
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
-from detection.detector import ModelDetector
+from detection.detector import Engine, ModelDetector
 from detection.model import read_model
-from export.onnx_engine import OnnxEngine
 from inference import Detector
 
 log = logging.getLogger(__name__)
@@ -103,11 +103,26 @@ def average_precision(
     return scores
 
 
+def load_engine(onnx: str | None, engine: str | None) -> Engine:
+    """Return what runs the model: ONNX Runtime for `onnx`, else TensorRT."""
+    # imported here, so that each way needs only its own packages
+    if onnx is not None:
+        from export.onnx_engine import OnnxEngine
+
+        return OnnxEngine(onnx)
+    from detection.trt_engine import TrtEngine
+
+    assert engine is not None  # the command takes one of the two
+    return TrtEngine(engine)
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     """Run the measurement with the arguments of the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--model", required=True, help="the definition file of it")
-    parser.add_argument("--onnx", required=True, help="the exported model")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--onnx", help="the exported model")
+    source.add_argument("--engine", help="a TensorRT engine of it")
     parser.add_argument("--labels", type=Path, required=True, help="COCO JSON file")
     parser.add_argument("--images", type=Path, required=True, help="their folder")
     parser.add_argument(
@@ -124,7 +139,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
     check_labels(options.labels, labels, options.official_val)
     model = read_model(options.model)
     ids = category_ids(labels, model.classes)
-    detector = ModelDetector(model, OnnxEngine(options.onnx), options.score_thr)
+    engine = load_engine(options.onnx, options.engine)
+    detector = ModelDetector(model, engine, options.score_thr)
     results = find_objects(detector, labels, options.images, ids)
     for name, value in average_precision(labels, results, ids, model.classes).items():
         print(f"{name:>16}: {100 * value:.1f}")

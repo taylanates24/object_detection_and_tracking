@@ -143,7 +143,16 @@ python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx 
     --labels labels.json --images images
 ```
 
-It refuses the official validation split unless `--official-val` is given. It runs the model with ONNX Runtime on the CPU, so it is slow on large sets.
+It refuses the official validation split unless `--official-val` is given. With `--onnx` it runs the model with ONNX Runtime on the CPU, which is slow on large sets; with `--engine model.engine` in its place it runs [a TensorRT engine](#run-it-with-tensorrt) on the GPU.
+
+### Speed
+
+`scripts/bench_detector.py` times the engines on a folder of pictures, stage by stage (decoding, preparing, inference with the copies to and from the GPU, postprocessing), and reports p50 and p95 for each stage and for the whole frame. The engines take turns for a few rounds, each after a warm-up, and the frames a second are measured in a pass of their own. It does not start while the GPU is in use.
+
+```bash
+python -m scripts.bench_detector --run models/yolox_x.yaml fp32.engine \
+    --run models/yolox_x.yaml fp16.engine --images folder --output result.json
+```
 
 ## How it works
 
@@ -227,7 +236,7 @@ inference.py           the program: detect, track and draw frame by frame
 config.py, video.py, drawing.py    its config file, its video files and its drawing
 config_checks.py       the checks of the keys and values of a YAML file
 inference.yaml         settings of the tracker, the detector and the video
-scripts/               CPU speed measurement of the tracker part
+scripts/               speed measurement of the tracker part and of the engines
 docs/                  the measured state of the first version
 ```
 
