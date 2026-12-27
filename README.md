@@ -7,7 +7,7 @@ Follows the objects of a video from frame to frame and gives each one an id. The
 
 Fixing the bugs of the first version (2023) took the total HOTA on 13 synthetic scenes from 64.1 to 88.9, and the new design to 90.1. The scenes catch regressions; they do not measure accuracy on real video.
 
-**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The YOLOX-x TensorRT detector in `detector.py` has not been run with this version: its Docker image has Python 3.8, which this version does not support. A new TensorRT runner is being written: [an engine](#run-it-with-tensorrt) can be built and run, and the program does not use it yet. To run the original program, see [The first version](#the-first-version-2023).
+**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The program runs YOLOX-x with TensorRT 11 on an NVIDIA GPU. CI has no GPU, so the engine has [tests](#checks) that are run by hand. The program of 2023 is described under [The first version](#the-first-version-2023).
 
 ## Results on the synthetic scenes
 
@@ -80,7 +80,7 @@ class MyDetector:
 run(read_config("inference.yaml"), lambda section: MyDetector())
 ```
 
-The three keys of the `detector` section must be in the file even if your detector does not use them.
+The three keys of the `detector` section, `model`, `engine` and `score_thr`, must be in the file even if your detector does not use them.
 
 ### The program
 
@@ -88,11 +88,18 @@ The three keys of the `detector` section must be in the file even if your detect
 
 The program stops with a message before it loads the model if a key of the config file is unknown, missing or of the wrong type, if the input video cannot be opened, or if the output could not be written: the folder is not there, there is no right to write, or the output is the input video. At the end it logs how many frames it read and the mean time to detect, track and draw one, and it warns about detections that the tracker could not use and about a video that ended before the number of frames its header states.
 
-Set the paths of the model and the video in `inference.yaml`; a relative path is taken from the folder you run the program in. Run as a script, `python inference.py --infer_cfg inference.yaml`, the program uses the TensorRT detector of `detector.py` (see Status above).
+Run as a script, the program uses TensorRT:
+
+```bash
+pip install -r requirements-tensorrt.txt -c constraints.txt
+python inference.py --infer_cfg inference.yaml
+```
+
+It needs an engine, [built from the checkpoint](#export-the-model-to-onnx) on the machine that runs it. In the `detector` section of `inference.yaml`, `model` names the file that says what the model takes and gives, `models/yolox_x.yaml` for YOLOX-x, `engine` the engine file, and `score_thr` the least score of a detection. Set them and the path of the video; a relative path is taken from the folder you run the program in.
 
 ### Export the model to ONNX
 
-`export/yolox.py` is the YOLOX network, written for this project; it loads a checkpoint of mmdetection, and no code of mmdetection is needed. With Python 3.12, on the CPU:
+`export/yolox.py` is the YOLOX network, written for this project; it loads a checkpoint of mmdetection, such as [the one of the first version](#the-first-version-2023), and no code of mmdetection is needed. With Python 3.12, on the CPU:
 
 ```bash
 pip install -r requirements-export.txt -c constraints.txt
@@ -142,7 +149,7 @@ It refuses the official validation split unless `--official-val` is given. It ru
 
 The papers and repositories behind this code are listed under [Credits](#credits).
 
-The detector of `inference.py` is a TensorRT module of YOLOX-x. For every frame, `tracking.Tracker`:
+The detector of `inference.py` is a TensorRT engine of YOLOX-x, with non maximum suppression on the CPU. For every frame, `tracking.Tracker`:
 
 1. predicts where every track is now, with a constant velocity Kalman filter;
 2. matches the detections with the predicted boxes by intersection over union (IoU), with the Hungarian algorithm; a pair below `iou_threshold` is not a match;
@@ -219,12 +226,8 @@ tests/                 golden files, regression tests of old bugs, unit and end-
 inference.py           the program: detect, track and draw frame by frame
 config.py, video.py, drawing.py    its config file, its video files and its drawing
 config_checks.py       the checks of the keys and values of a YAML file
-detector.py            the TensorRT model of YOLOX
-convert_tensorrt.py    converts an mmdetection checkpoint to TensorRT
 inference.yaml         settings of the tracker, the detector and the video
-configs/               mmdetection configs of the model
 scripts/               CPU speed measurement of the tracker part
-docker/                the environment of the first version
 docs/                  the measured state of the first version
 ```
 
@@ -271,8 +274,6 @@ The first version of this project (`v0-legacy`) adapted code from these reposito
 
 2) [abewley/sort](https://github.com/abewley/sort) (GPL-3.0): the SORT implementation by the authors of the paper. The function in `process.py` of the first version that assigned detections to trackers closely followed the structure of the one there.
 
-The program still uses code from [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs in `configs/` and the handling of the model output in `detector.py` are copied or adapted from version 2.28.1. The licence text is in [configs/LICENSE](configs/LICENSE).
+3) [open-mmlab/mmdetection](https://github.com/open-mmlab/mmdetection/tree/v2.28.1) (Apache-2.0): the model configs and the handling of the model output of the first version were copied or adapted from version 2.28.1. `export/yolox.py` was written for this project. Its layer names and structure follow the YOLOX of mmdetection, so that the checkpoints of mmdetection load into it; it contains no code of mmdetection.
 
-`export/yolox.py` was written for this project. Its layer names and structure follow the YOLOX of mmdetection, so that the checkpoints of mmdetection load into it; it contains no code of mmdetection.
-
-`docker/Dockerfile` is partly adapted from the one in [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0). The licence file of that project, with its own copyright line, is in [docker/LICENSE](docker/LICENSE).
+4) [grimoire/mmdetection-to-tensorrt](https://github.com/grimoire/mmdetection-to-tensorrt) (Apache-2.0): the Dockerfile of the first version was partly adapted from theirs.
