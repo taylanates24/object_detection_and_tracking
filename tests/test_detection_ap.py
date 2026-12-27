@@ -1,6 +1,8 @@
 """`evaluation/detection_ap.py` on hand written labels; needs pycocotools and ONNX."""
 
 import json
+import sys
+import types
 from pathlib import Path
 
 import cv2
@@ -144,6 +146,14 @@ def test_the_command_runs_the_model_on_the_images(
     printed = capsys.readouterr().out
     assert "bus: 0.0" in printed
     assert "car: 50.5" in printed  # the car of image 1, not the one of image 2
+
+
+def test_an_engine_file_is_run_with_tensorrt(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = types.ModuleType("detection.trt_engine")
+    stub.TrtEngine = lambda path: ("TensorRT", path)
+    monkeypatch.setitem(sys.modules, "detection.trt_engine", stub)
+
+    assert detection_ap.load_engine(None, "m.engine") == ("TensorRT", "m.engine")
 
 
 def test_an_image_that_cannot_be_read_stops(tmp_path: Path) -> None:
