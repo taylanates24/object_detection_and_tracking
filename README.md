@@ -110,9 +110,24 @@ python -m export.to_fp16 --input model.onnx --output model_fp16.onnx \
 
 The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, n, 4), `x1, y1, x2, y2` in input pixels, and `scores` (1, n, classes).
 
-The second command writes an FP16 copy for TensorRT 11, which takes the precision from the model. The decoding of the boxes stays FP32. The image is a picture like those the model will see: the converter runs the model on it to find the values that FP16 cannot hold.
+The second command writes an FP16 copy for TensorRT 11, which takes the precision from the model. What computes coordinates stays FP32: the decoding of the boxes and, in a transformer, the places where it samples the features. The image is a picture like those the model will see: the converter runs the model on it to find the values that FP16 cannot hold.
 
-`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
+### D-FINE
+
+The detector also takes [D-FINE](https://arxiv.org/abs/2410.13842), a detection transformer, described in `models/dfine_s.yaml` for the S size trained on the ten classes of BDD100K. Its ONNX export takes a second input and returns the best pairs of a box and a class. `export/adapt_dfine.py` turns it into the inputs and outputs above, without any code of D-FINE:
+
+```bash
+python -m export.adapt_dfine --input dfine.onnx --output model.onnx \
+    --model models/dfine_s.yaml
+python -m export.to_fp16 --input model.onnx --output model_fp16.onnx \
+    --model models/dfine_s.yaml --image frame.jpg
+```
+
+The weights used with this file were trained with code whose licence does not allow commercial use.
+
+### The detector of an exported model
+
+`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file: `models/yolox_x.yaml` for YOLOX, `models/dfine_s.yaml` for D-FINE. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
 
 ### Run it with TensorRT
 
@@ -230,7 +245,7 @@ The metrics are implemented in `evaluation/metrics.py` and compared with [TrackE
 ```
 tracking/              the tracker: Kalman filter, matching, the life of the tracks
 detection/             the detector for exported models
-export/                the YOLOX network, its export to ONNX, the FP16 copy and the engine build
+export/                the YOLOX network, its export to ONNX, the D-FINE graph change, the FP16 copy and the engine build
 models/                what each model takes and gives
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
@@ -276,6 +291,8 @@ Papers:
 3) [BoT-SORT: Robust Associations Multi-Pedestrian Tracking](https://arxiv.org/abs/2206.14651)
 
 4) [YOLOX: Exceeding YOLO Series in 2021](https://arxiv.org/abs/2107.08430), the network in `export/yolox.py`
+
+5) [D-FINE: Redefine Regression Task in DETRs as Fine-grained Distribution Refinement](https://arxiv.org/abs/2410.13842), the model of `models/dfine_s.yaml`
 
 Repositories:
 
