@@ -32,6 +32,7 @@ omit = [
     "scripts/*",
     "configs/*",
     "convert_tensorrt.py",  # needs a CUDA device
+    "detection/trt_engine.py",  # needs a CUDA device; tests/test_trt_engine.py
 ]
 
 # The threshold covers the tracker core, the detector and the program;
@@ -69,7 +70,15 @@ strict = true
 
 # These come without type information here.
 [[tool.mypy.overrides]]
-module = ["modelopt.*", "onnxruntime", "pycocotools.*", "scipy.*", "yaml"]
+module = [
+    "cuda.*",
+    "modelopt.*",
+    "onnxruntime",
+    "pycocotools.*",
+    "scipy.*",
+    "tensorrt.*",
+    "yaml",
+]
 ignore_missing_imports = true
 
 # Only the packages of the model tell the types in `detector.py`.
