@@ -5,14 +5,18 @@ python -m pytest -m gpu -rs
 Needs the packages of requirements-export.txt and requirements-tensorrt.txt. The
 tests of the trained model also need its files, named by these variables:
 
-    SORT_GPU_ONNX       the FP32 model
-    SORT_GPU_ONNX_FP16  its FP16 copy
-    SORT_GPU_IMAGES     a folder of pictures to run them on
+    SORT_GPU_ONNX             YOLOX-x, the FP32 model
+    SORT_GPU_ONNX_FP16        its FP16 copy
+    SORT_GPU_DFINE_ONNX       D-FINE-S, made with export.adapt_dfine
+    SORT_GPU_DFINE_ONNX_FP16  its FP16 copy
+    SORT_GPU_IMAGES           a folder of pictures to run them on
 
 The engines are compared with the FP32 model in ONNX Runtime on the CPU. The FP32
-engine is held to it on every candidate with a score above 0.01. FP16 moves some of
-these raw scores by more than the limits of FP32, so the FP16 engine is judged by the
-detections that come out of it.
+engine of YOLOX is held to it on every candidate with a score above 0.01. FP16 moves
+some of these raw scores by more than the limits of FP32, so the FP16 engine is judged
+by the detections that come out of it. D-FINE chooses among its queries inside the
+model, so nearly equal scores can change places: both of its engines are judged by
+detections too.
 """
 
 import os
@@ -28,7 +32,7 @@ pytest.importorskip("onnxruntime")
 from cuda.bindings import runtime as cuda  # noqa: E402
 from onnx import TensorProto, helper, numpy_helper, save  # noqa: E402
 
-from detection.model import read_model  # noqa: E402
+from detection.model import ModelSpec, read_model  # noqa: E402
 from detection.postprocess import Selection, postprocess  # noqa: E402
 from detection.preprocess import preprocess  # noqa: E402
 from detection.trt_engine import TrtEngine  # noqa: E402
@@ -38,7 +42,9 @@ from tracking.matching import match  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
-MODEL = read_model(str(Path(__file__).parents[1] / "models" / "yolox_x.yaml"))
+MODELS = Path(__file__).parents[1] / "models"
+MODEL = read_model(str(MODELS / "yolox_x.yaml"))
+DFINE = read_model(str(MODELS / "dfine_s.yaml"))
 SHAPE = (1, 3, 2, 8)  # of the input of the small model: 48 numbers
 
 
@@ -144,15 +150,19 @@ def _named(variable: str) -> str:
     return value
 
 
-@pytest.fixture(scope="module")
-def inputs() -> list[tuple]:
+def _inputs(model: ModelSpec) -> list[tuple]:
     """The model input and its scale of every picture of the folder."""
     frames = [
         cv2.imread(str(path))
         for path in sorted(Path(_named("SORT_GPU_IMAGES")).iterdir())
     ]
     assert frames and all(frame is not None for frame in frames)
-    return [preprocess(frame, MODEL) for frame in frames]
+    return [preprocess(frame, model) for frame in frames]
+
+
+@pytest.fixture(scope="module")
+def inputs() -> list[tuple]:
+    return _inputs(MODEL)
 
 
 @pytest.fixture(scope="module")
@@ -187,28 +197,70 @@ def test_the_fp32_engine_computes_what_the_model_says(
     assert score_error <= 0.001
 
 
-def test_the_fp16_engine_finds_the_same_objects(
-    tmp_path: Path, inputs: list[tuple], reference: list[tuple]
-) -> None:
-    engine = _engine(_named("SORT_GPU_ONNX_FP16"), tmp_path)
-    total, matched, score_error = 0, 0, 0.0
+def _same_objects(
+    engine: TrtEngine,
+    inputs: list[tuple],
+    reference: list[tuple],
+    model: ModelSpec,
+    least_iou: float,
+) -> tuple[int, int, float]:
+    """Compare the detections above 0.4 of the engine with those of the model.
 
+    Returns how many are the same object (their class, and an IoU of at least
+    `least_iou`), how many there are on the side that has more, and the largest
+    difference in score of a pair.
+    """
+    selection = Selection(0.4, model.nms_iou)
+    total, matched, score_error = 0, 0, 0.0
     for (images, scale), raw in zip(inputs, reference, strict=True):
         found = engine(images)
         assert np.isfinite(found[0]).all() and np.isfinite(found[1]).all()
         expected, got = (
-            postprocess(boxes[0], scores[0], scale, Selection(0.4, MODEL.nms_iou))
+            postprocess(boxes[0], scores[0], scale, selection)
             for boxes, scores in (raw, found)
         )
         total += max(len(expected.labels), len(got.labels))
         for label in np.intersect1d(expected.labels, got.labels):
             mine, theirs = expected.labels == label, got.labels == label
-            rows, columns = match(expected.boxes[mine], got.boxes[theirs], 0.9)
+            rows, columns = match(expected.boxes[mine], got.boxes[theirs], least_iou)
             matched += len(rows)
             apart = np.abs(expected.scores[mine][rows] - got.scores[theirs][columns])
-            score_error = max(score_error, apart.max(initial=0))
+            score_error = max(score_error, float(apart.max(initial=0)))
+    return matched, total, score_error
+
+
+def test_the_fp16_engine_finds_the_same_objects(
+    tmp_path: Path, inputs: list[tuple], reference: list[tuple]
+) -> None:
+    engine = _engine(_named("SORT_GPU_ONNX_FP16"), tmp_path)
+
+    matched, total, score_error = _same_objects(engine, inputs, reference, MODEL, 0.9)
 
     print(f"FP16: {matched} of {total} detections matched, {score_error:.5f} in score")
     assert total
     assert matched >= 0.99 * total
     assert score_error <= 0.01
+
+
+@pytest.fixture(scope="module")
+def dfine() -> tuple[list[tuple], list[tuple]]:
+    """The inputs of D-FINE and the outputs of its FP32 model in ONNX Runtime."""
+    model = OnnxEngine(_named("SORT_GPU_DFINE_ONNX"))
+    inputs = _inputs(DFINE)
+    return inputs, [model(images) for images, _ in inputs]
+
+
+@pytest.mark.parametrize(
+    ("variable", "least"),
+    [("SORT_GPU_DFINE_ONNX", 0.995), ("SORT_GPU_DFINE_ONNX_FP16", 0.98)],
+)
+def test_the_dfine_engines_find_the_same_objects(
+    tmp_path: Path, dfine: tuple, variable: str, least: float
+) -> None:
+    engine = _engine(_named(variable), tmp_path)
+
+    matched, total, score_error = _same_objects(engine, *dfine, DFINE, 0.5)
+
+    print(f"{variable}: {matched} of {total} matched, {score_error:.5f} in score")
+    assert total
+    assert matched >= least * total
