@@ -4,5 +4,6 @@
 *pth
 *onnx
 *onnx.data
+*.engine
 *zip
 .coverage
