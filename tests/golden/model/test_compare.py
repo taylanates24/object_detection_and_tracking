@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from tests.golden.model.compare import Boxes, Record, compare
+from tests.golden.model.compare import Boxes, Record, compare, same_objects
 from tests.golden.model.records import lines_of, record_of
 
 
@@ -100,3 +100,20 @@ def test_record_survives_its_lines() -> None:
     result = compare(record, record_of(lines_of(record)))
 
     assert result == ([], 3, 0.0, 0.0)
+
+
+def test_same_objects_allows_other_numbers_but_not_another_class() -> None:
+    moved = _changed(_changed(CAR, 2, 0.6), 4, 110)
+    renamed = _changed(BUS, 1, 3)
+
+    assert same_objects({"a": _boxes(CAR, BUS)}, {"a": _boxes(moved, renamed)}) == (
+        1,
+        2,
+    )
+
+
+def test_same_objects_counts_the_side_with_more_boxes() -> None:
+    far = _changed(_changed(CAR, 4, 900), 6, 1050)
+
+    assert same_objects({"a": _boxes(CAR)}, {"a": _boxes(CAR, far)}) == (1, 2)
+    assert same_objects({"a": _boxes(CAR)}, {"b": _boxes(CAR)}) == (0, 2)

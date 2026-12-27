@@ -81,6 +81,18 @@ def frames() -> Iterator[np.ndarray]:
         yield frame
 
 
+def record_frames(detector: inference.Detector) -> Record:
+    """Return the detections of every frame of the sequence."""
+    record = {}
+    for number, frame in enumerate(frames()):
+        found = detector.detect(frame)
+        ids = np.zeros(len(found.labels), dtype=int)
+        record[f"frame_{number:02d}"] = Boxes(
+            ids, found.labels, found.scores, found.boxes
+        )
+    return record
+
+
 def record_sequence(detector: inference.Detector) -> Record:
     """Return the tracks that the program would show, frame by frame."""
     tracker = Tracker()
