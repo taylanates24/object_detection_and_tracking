@@ -173,6 +173,23 @@ python -m scripts.bench_detector --run models/yolox_x.yaml fp32.engine \
 
 With `--model-only` the model alone is timed: one picture stays on the GPU and the engine is run on it back to back, without the copies and without work on the CPU between the runs. Non maximum suppression is timed on its own, on the outputs for real pictures, and added to give the time of a frame. In both modes the GPU clock is sampled while frames are timed.
 
+YOLOX-x, milliseconds a frame as p50 / p95:
+
+| The model alone | Engine | Non maximum suppression | Total | Frames a second |
+|---|---|---|---|---|
+| FP32 | 10.45 / 10.53 | 0.49 / 0.82 | 10.95 / 11.28 | 91 |
+| FP16 | 3.42 / 3.55 | 0.45 / 0.77 | 3.89 / 4.28 | 254 |
+
+| With the stages of the program | Whole frame, p50 | Frames a second |
+|---|---|---|
+| FP32 | 14.72 | 68 |
+| FP16 | 7.36 | 135 |
+
+Measured on an RTX 4080 and an i9-13900K under WSL2 with TensorRT 11.5, batch 1, a 640x640 model input and 1280x720 pictures; medians of five rounds.
+
+- The model alone is run back to back on one picture, without the copies. The suppression, with the score threshold of 0.4, is timed on the outputs of 1000 pictures. The frames a second come from the mean time of a run and its suppression. In the program the suppression takes about 0.15 to 0.2 ms more.
+- A whole frame is JPEG decoding, preparing, inference with the copies and postprocessing; tracking, drawing and writing a video are not in it. Its frames a second come from a pass without timers around the stages.
+
 ## How it works
 
 The papers and repositories behind this code are listed under [Credits](#credits).
