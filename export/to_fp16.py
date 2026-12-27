@@ -4,8 +4,9 @@ python -m export.to_fp16 --input model.onnx --output model_fp16.onnx \
     --model models/yolox_x.yaml --image frame.jpg
 
 TensorRT 11 has no FP16 setting of its own: the precision is written in the model.
-The inputs and outputs stay FP32, and so does the decoding of the boxes: above 512
-pixels the step between two FP16 numbers is half a pixel.
+The inputs and outputs stay FP32, and so does what computes coordinates, the decoding
+of the boxes and of the places where a GridSample reads: above 512 pixels the step
+between two FP16 numbers is half a pixel.
 """
 
 import argparse
@@ -18,27 +19,58 @@ import cv2
 import numpy as np
 import onnx
 from modelopt.onnx.autocast import convert_to_mixed_precision
+from onnx import numpy_helper
 
 from detection.model import read_model
 from detection.preprocess import preprocess
 
-# Where the walk back from `boxes` stops: the layers with weights, which gain from FP16
-WEIGHTED = ("Conv",)
+Shapes = dict[str, list[int]]  # of the values that are constants of the model
+
+
+def _constant_shapes(graph: onnx.GraphProto) -> Shapes:
+    """Return the shape of every initializer and Constant, and of copies of them."""
+    shapes = {one.name: list(one.dims) for one in graph.initializer}
+    for node in graph.node:  # a graph lists a node after the ones it reads from
+        if node.op_type == "Constant" and node.attribute[0].name == "value":
+            value = numpy_helper.to_array(node.attribute[0].t)
+            shapes[node.output[0]] = list(value.shape)
+        elif node.op_type == "Identity" and node.input[0] in shapes:
+            shapes[node.output[0]] = shapes[node.input[0]]
+    return shapes
+
+
+def _has_weights(node: onnx.NodeProto, constants: Shapes) -> bool:
+    """Whether a node is a layer with weights: these gain from FP16.
+
+    A linear layer is a MatMul or a Gemm with a constant matrix. A product with a
+    constant vector, such as the expectation over the bins of a distribution, is
+    part of the decoding.
+    """
+    if node.op_type == "Conv":
+        return True
+    if node.op_type not in ("MatMul", "Gemm"):
+        return False
+    shapes = [constants[value] for value in node.input if value in constants]
+    return any(len(shape) == 2 and min(shape) > 1 for shape in shapes)
 
 
 def box_nodes(graph: onnx.GraphProto) -> list[str]:
-    """Return the names of the nodes between the last convolutions and `boxes`.
+    """Return the names of the nodes that compute coordinates.
 
-    These nodes turn the outputs of the network into pixels. The rule holds for the
-    head of YOLOX; a model whose boxes pass other weighted layers needs its own.
+    These are the nodes between the last layers with weights and `boxes`, which turn
+    the outputs of the network into pixels, and in the same way the ones that give a
+    GridSample the places to read. The rule holds for the head of YOLOX and for the
+    decoder of D-FINE.
     """
     producers = {output: node for node in graph.node for output in node.output}
+    constants = _constant_shapes(graph)
     names: set[str] = set()
     values = ["boxes"]
+    values += [node.input[1] for node in graph.node if node.op_type == "GridSample"]
     while values:
         node = producers.get(values.pop())
-        if node is None or node.op_type in WEIGHTED or node.name in names:
-            continue  # an input or a constant, the end of the walk, or seen
+        if node is None or node.name in names or _has_weights(node, constants):
+            continue  # an input or a constant, seen, or the end of the walk
         names.add(node.name)
         values.extend(node.input)
     return sorted(names)

@@ -11,6 +11,7 @@ torch = pytest.importorskip("torch")
 
 import onnx  # noqa: E402
 import onnxruntime  # noqa: E402
+from onnx import helper, numpy_helper  # noqa: E402
 
 from export import to_fp16  # noqa: E402
 from export.to_onnx import export_onnx  # noqa: E402
@@ -96,6 +97,38 @@ def test_the_copy_gives_nearly_the_same_boxes_and_scores(
     (boxes, scores), (found_boxes, found_scores) = results
     np.testing.assert_allclose(found_boxes, boxes, rtol=0, atol=0.5)
     np.testing.assert_allclose(found_scores, scores, rtol=0, atol=0.005)
+
+
+def _decoder() -> onnx.GraphProto:
+    """The end of a detection transformer, as far as the walk back reads it.
+
+    Features go through a linear layer to reference points, which say where to
+    sample; a linear layer and the expectation over its bins give the boxes.
+    """
+    node = helper.make_node
+    weights = [
+        numpy_helper.from_array(np.zeros((4, 4), np.float32), "layer_weights"),
+        numpy_helper.from_array(np.zeros((4, 1), np.float32), "bins"),
+    ]
+    nodes = [
+        node("Identity", ["layer_weights"], ["shared_weights"], name="copy"),
+        node("MatMul", ["features", "shared_weights"], ["hidden"], name="layer"),
+        node("Sigmoid", ["hidden"], ["points"], name="points"),
+        node("Add", ["points", "points"], ["grid"], name="grid"),
+        node("GridSample", ["images", "grid"], ["sampled"], name="sample"),
+        node("MatMul", ["sampled", "shared_weights"], ["logits"], name="head"),
+        node("Softmax", ["logits"], ["probability"], name="softmax"),
+        node("MatMul", ["probability", "bins"], ["distance"], name="expectation"),
+        node("Add", ["distance", "points"], ["boxes"], name="decode"),
+    ]
+    return helper.make_graph(nodes, "decoder", [], [], weights)
+
+
+def test_coordinates_are_kept_and_layers_with_weights_are_not() -> None:
+    names = to_fp16.box_nodes(_decoder())
+
+    # the sampling places and the decoding, up to the linear layers
+    assert names == ["decode", "expectation", "grid", "points", "softmax"]
 
 
 def test_a_picture_that_cannot_be_read_stops(tmp_path: Path) -> None:
