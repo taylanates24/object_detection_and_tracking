@@ -53,7 +53,7 @@ def load_settings(tree: Path = ROOT) -> dict:
 
 
 def prepare(scene: Scene, score_thr: float) -> Prepared:
-    """Generate a scene and drop the detections that `detector.py` would drop."""
+    """Generate a scene and drop the detections that the detector would drop."""
     true = truth(scene)
     found = detections(scene, true)
     inputs = []

@@ -42,6 +42,22 @@ def test_only_scores_above_the_threshold_are_detections() -> None:
     assert found.scores.tolist() == pytest.approx([0.51])
 
 
+def test_scores_and_labels_stay_with_their_boxes() -> None:
+    boxes = _boxes((0, 0, 5, 5), (1, 2, 3, 4))
+
+    found = postprocess(boxes, _scores((0.25, 0), (0, 0.75)), SAME_SIZE, 0.4, None)
+
+    assert found.boxes.tolist() == [[2, 1, 4, 3]]
+    assert found.scores.tolist() == [0.75]
+    assert found.labels.tolist() == [1]
+
+
+def test_a_threshold_of_zero_keeps_a_box_with_a_low_score() -> None:
+    found = postprocess(_boxes((0, 0, 5, 5)), _scores((0.25,)), SAME_SIZE, 0, None)
+
+    assert len(found.boxes) == len(found.scores) == 1
+
+
 def test_suppression_is_within_a_class_only() -> None:
     boxes = _boxes((0, 0, 10, 10), (0, 0, 10, 9), (0, 0, 10, 10))
     scores = _scores((0.8, 0), (0.9, 0), (0, 0.7))

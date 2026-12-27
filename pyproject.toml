@@ -1,7 +1,6 @@
 [tool.ruff]
 line-length = 88
 target-version = "py312"
-extend-exclude = ["configs"]
 
 # These also run in the Python 3.8 environment of v0-legacy.
 [tool.ruff.per-file-target-version]
@@ -30,13 +29,10 @@ source = ["."]
 omit = [
     "tests/*",
     "scripts/*",
-    "configs/*",
-    "convert_tensorrt.py",  # needs a CUDA device
     "detection/trt_engine.py",  # needs a CUDA device; tests/test_trt_engine.py
 ]
 
-# The threshold covers the tracker core, the detector and the program;
-# `detector.py` needs a model.
+# The threshold covers the tracker core, the detector and the program.
 # To see every file:
 # coverage report --include="*" --fail-under=0
 [tool.coverage.report]
@@ -80,8 +76,3 @@ module = [
     "yaml",
 ]
 ignore_missing_imports = true
-
-# Only the packages of the model tell the types in `detector.py`.
-[[tool.mypy.overrides]]
-module = "detector"
-follow_imports = "skip"

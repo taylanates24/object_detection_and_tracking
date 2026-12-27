@@ -23,9 +23,10 @@ RULES: Rules = {  # of `tracker`; every key may be left out
 }
 KEYS = tuple(RULES)
 A_PATH: Rule = ((str,), lambda x: x != "", "a path")
+OLD_DETECTOR_KEYS = ("checkpoint_path", "config")  # of the mmdetection detector
 DETECTOR_RULES: Rules = {
-    "checkpoint_path": A_PATH,
-    "config": A_PATH,
+    "model": A_PATH,
+    "engine": A_PATH,
     "score_thr": ((int, float), lambda x: 0 <= x <= 1, "a number from 0 to 1"),
 }
 SECTIONS = ("tracker", "detector")
@@ -81,8 +82,8 @@ def read_settings(section: dict[str, Any], path: str) -> Settings:
 class DetectorConfig(NamedTuple):
     """The `detector` section of the config file."""
 
-    checkpoint_path: str
-    config: str  # of the model
+    model: str  # the definition file of the model
+    engine: str  # built from the exported model with export.build_engine
     score_thr: float
 
 
@@ -98,6 +99,13 @@ class Config(NamedTuple):
 def _read_detector(section: object, path: str) -> DetectorConfig:
     """Check the `detector` section."""
     values = check_mapping(section, "detector", path)
+    if any(key in values for key in OLD_DETECTOR_KEYS):
+        raise SystemExit(
+            f"{path}: this is a config of the mmdetection detector. checkpoint_path "
+            "and config are gone: model names the definition file of the model, such "
+            "as models/yolox_x.yaml, and engine the file that export.build_engine "
+            "builds from its export. score_thr stays."
+        )
     check_keys(values, tuple(DETECTOR_RULES), "detector ", path)
     check_values(values, DETECTOR_RULES, "detector ", path)
     return DetectorConfig(**values)
