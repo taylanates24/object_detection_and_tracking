@@ -54,6 +54,25 @@ def test_a_box_can_be_a_detection_of_both_classes() -> None:
     assert found.scores.tolist() == pytest.approx([0.6, 0.9])
 
 
+class TwoOnOneBus:
+    """Sees one bus twice, in two boxes with an IoU of 8/9."""
+
+    def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        boxes = np.array([[[8, 4, 16, 8], [8, 4, 17, 8]]], dtype=np.float32)
+        return boxes, np.array([[[0, 0.9], [0, 0.8]]], dtype=np.float32)
+
+
+@pytest.mark.parametrize(("nms_iou", "scores"), [(0.65, [0.9]), (None, [0.9, 0.8])])
+def test_the_model_file_says_how_boxes_suppress_each_other(
+    nms_iou: float | None, scores: list[float]
+) -> None:
+    detector = ModelDetector(MODEL._replace(nms_iou=nms_iou), TwoOnOneBus(), 0.4)
+
+    found = detector.detect(np.zeros((32, 64, 3), dtype=np.uint8))
+
+    assert found.scores.tolist() == pytest.approx(scores)
+
+
 def test_the_tracker_follows_what_the_detector_finds() -> None:
     detector = ModelDetector(MODEL, OneBus(), score_thr=0.4)
     tracker = Tracker()
