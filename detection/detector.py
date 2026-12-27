@@ -6,7 +6,7 @@ import numpy as np
 
 from detection.model import ModelSpec
 from detection.postprocess import Selection, postprocess
-from detection.preprocess import preprocess
+from detection.preprocess import Scale, preprocess
 from tracking import Detections
 
 
@@ -47,11 +47,20 @@ class ModelDetector:
 
     def detect(self, image: np.ndarray) -> Detections:
         """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
-        images, scale = preprocess(image, self._model)
-        boxes, scores = self._engine(images)
+        boxes, scores, scale = self._run_model(image)
         if scores.shape[-1] != len(self.class_names):
             raise ValueError(
                 f"The model gives {scores.shape[-1]} scores for a box and its "
                 f"definition file names {len(self.class_names)} classes."
             )
         return postprocess(boxes[0], scores[0], scale, self._selection)
+
+    def _run_model(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, Scale]:
+        """Return `boxes` and `scores` of the model for `image`, and its scale there.
+
+        This is all of `detect` that depends on where the input of the model is
+        prepared: here on the CPU.
+        """
+        images, scale = preprocess(image, self._model)
+        boxes, scores = self._engine(images)
+        return boxes, scores, scale
