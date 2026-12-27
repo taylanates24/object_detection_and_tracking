@@ -9,7 +9,7 @@ from inference import Detector, process_frame
 from tracking import Tracker
 
 # 32 high, 64 wide: a swap of the two changes the input and the boxes
-MODEL = ModelSpec(("car", "bus"), 32, 64, "letterbox", 114, "bgr", 1, 0.65)
+MODEL = ModelSpec(("car", "bus"), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
 
 
 class OneBus:

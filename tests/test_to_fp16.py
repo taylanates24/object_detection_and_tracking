@@ -26,6 +26,7 @@ MODEL = {
     "channels": "bgr",
     "divide_by": 1,
     "nms_iou": 0.65,
+    "resampling": "cv2",
 }
 
 

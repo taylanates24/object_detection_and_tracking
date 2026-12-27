@@ -18,6 +18,7 @@ numpy==2.5.5
 opencv-python-headless==5.1.0.95
 packaging==26.4
 pathspec==1.1.1
+pillow==13.0.0
 platformdirs==4.16.0
 pluggy==1.7.0
 pre_commit==4.7.0

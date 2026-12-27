@@ -134,6 +134,7 @@ def test_the_command_runs_the_model_on_the_images(
     definition = tmp_path / "model.yaml"
     values = dict(classes=list(NAMES), height=64, width=64, resize="letterbox")
     values.update(pad_value=114, channels="bgr", divide_by=1, nms_iou=0.65)
+    values.update(resampling="cv2")
     definition.write_text(yaml.safe_dump(values))
     # x 6.4..19.2 of an input 0.64 times the image: the car at x, y 10, 20 by 20
     _constant_model(tmp_path / "m.onnx", [6.4, 6.4, 19.2, 19.2], [0.0, 0.8])

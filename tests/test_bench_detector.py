@@ -13,7 +13,7 @@ import yaml
 from detection.model import ModelSpec
 from scripts import bench_detector
 
-MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65)
+MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
 
 
 class Engine:
@@ -127,6 +127,7 @@ def test_the_command_writes_what_it_measured(
     model = tmp_path / "model.yaml"
     values = dict(classes=["car"], height=32, width=64, resize="stretch")
     values.update(pad_value=None, channels="bgr", divide_by=1, nms_iou=None)
+    values.update(resampling="cv2")
     model.write_text(yaml.safe_dump(values))
     output = tmp_path / "result.json"
 
