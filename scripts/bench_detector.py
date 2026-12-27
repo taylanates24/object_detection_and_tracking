@@ -29,7 +29,7 @@ import numpy as np
 
 from detection.detector import Engine
 from detection.model import ModelSpec, read_model
-from detection.postprocess import postprocess
+from detection.postprocess import Selection, postprocess
 from detection.preprocess import preprocess
 
 STAGES = ("decode", "preprocess", "inference", "postprocess")
@@ -71,7 +71,8 @@ def _frame(data: np.ndarray, run: Run, engine: Engine, score_thr: float) -> list
     stamps.append(time.perf_counter())
     boxes, scores = engine(images)
     stamps.append(time.perf_counter())
-    postprocess(boxes[0], scores[0], scale, score_thr, run.model.nms_iou)
+    selection = Selection(score_thr, run.model.nms_iou)
+    postprocess(boxes[0], scores[0], scale, selection)
     stamps.append(time.perf_counter())
     return [1000 * (end - start) for start, end in pairwise(stamps)]
 

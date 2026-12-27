@@ -37,6 +37,23 @@ def test_an_image_goes_through_the_engine_and_its_box_comes_back() -> None:
     assert detector.class_names == ("car", "bus")
 
 
+class TwoBoxes:
+    """Sees one box that may be a car or a bus, and one that is neither."""
+
+    def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        boxes = np.array([[[8, 4, 16, 8], [0, 0, 4, 4]]], dtype=np.float32)
+        return boxes, np.array([[[0.6, 0.9], [0, 0]]], dtype=np.float32)
+
+
+def test_a_box_can_be_a_detection_of_both_classes() -> None:
+    detector = ModelDetector(MODEL, TwoBoxes(), 0.4, several_classes=True)
+
+    found = detector.detect(np.zeros((32, 64, 3), dtype=np.uint8))
+
+    assert found.labels.tolist() == [0, 1]
+    assert found.scores.tolist() == pytest.approx([0.6, 0.9])
+
+
 def test_the_tracker_follows_what_the_detector_finds() -> None:
     detector = ModelDetector(MODEL, OneBus(), score_thr=0.4)
     tracker = Tracker()

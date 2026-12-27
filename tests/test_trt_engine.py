@@ -29,7 +29,7 @@ from cuda.bindings import runtime as cuda  # noqa: E402
 from onnx import TensorProto, helper, numpy_helper, save  # noqa: E402
 
 from detection.model import read_model  # noqa: E402
-from detection.postprocess import postprocess  # noqa: E402
+from detection.postprocess import Selection, postprocess  # noqa: E402
 from detection.preprocess import preprocess  # noqa: E402
 from detection.trt_engine import TrtEngine  # noqa: E402
 from export import build_engine  # noqa: E402
@@ -197,7 +197,7 @@ def test_the_fp16_engine_finds_the_same_objects(
         found = engine(images)
         assert np.isfinite(found[0]).all() and np.isfinite(found[1]).all()
         expected, got = (
-            postprocess(boxes[0], scores[0], scale, 0.4, MODEL.nms_iou)
+            postprocess(boxes[0], scores[0], scale, Selection(0.4, MODEL.nms_iou))
             for boxes, scores in (raw, found)
         )
         total += max(len(expected.labels), len(got.labels))
