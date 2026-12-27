@@ -5,7 +5,9 @@ python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx 
 
 The classes of the labels and of the model are matched by their names. pycocotools
 computes the average precision. `--onnx` runs the exported model with ONNX Runtime on
-the CPU; `--engine` runs a TensorRT engine of it on the GPU instead.
+the CPU; `--engine` runs a TensorRT engine of it on the GPU instead. A box is a
+detection of its best class, as in the program; --several-classes makes it one of
+every class above the threshold, at most as many detections as the model has boxes.
 """
 
 import argparse
@@ -129,6 +131,11 @@ def main(arguments: Sequence[str] | None = None) -> None:
         "--score-thr", type=float, default=0.001, help="least score of a detection"
     )
     parser.add_argument(
+        "--several-classes",
+        action="store_true",
+        help="a box may be a detection of more than one class",
+    )
+    parser.add_argument(
         "--official-val", action="store_true", help="allow the validation split"
     )
     options = parser.parse_args(arguments)
@@ -140,10 +147,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
     model = read_model(options.model)
     ids = category_ids(labels, model.classes)
     engine = load_engine(options.onnx, options.engine)
-    detector = ModelDetector(model, engine, options.score_thr)
+    detector = ModelDetector(model, engine, options.score_thr, options.several_classes)
     results = find_objects(detector, labels, options.images, ids)
     for name, value in average_precision(labels, results, ids, model.classes).items():
-        print(f"{name:>16}: {100 * value:.1f}")
+        print(f"{name:>16}: {100 * value:.2f}")
 
 
 if __name__ == "__main__":
