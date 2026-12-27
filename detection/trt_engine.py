@@ -12,16 +12,10 @@ import numpy as np
 import tensorrt as trt
 from cuda.bindings import runtime as cuda
 
+from detection.cuda_status import checked as _checked
+
 INPUT = "images"
 OUTPUTS = ("boxes", "scores")
-
-
-def _checked(result: Any) -> Any:
-    """Stop on a CUDA error; return what the call gives besides its status."""
-    status, *values = result if isinstance(result, tuple) else (result,)
-    if status != cuda.cudaError_t.cudaSuccess:
-        raise RuntimeError(f"CUDA failed: {status.name}")
-    return values[0] if values else None
 
 
 def _free(stream: Any, buffers: list[Any]) -> None:

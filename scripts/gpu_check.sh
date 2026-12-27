@@ -69,8 +69,11 @@ check_tools() {
     done
     PYTHON=$(command -v "$PYTHON")
     [[ $PYTHON == /* ]] || PYTHON=$PWD/$PYTHON # it is run from another folder
-    "$PYTHON" -c "import tensorrt, cuda.bindings, onnx, onnxruntime, modelopt, \
-torch, pycocotools, pytest" || die "$PYTHON lacks a package that the GPU tests need"
+    "$PYTHON" -c "import tensorrt, cuda.bindings, cuda.core, onnx, onnxruntime, \
+modelopt, torch, pycocotools, pytest
+from cuda.pathfinder import load_nvidia_dynamic_lib
+load_nvidia_dynamic_lib('nvrtc')" ||
+        die "$PYTHON lacks a package that the GPU tests need"
 }
 
 check_gpu() {

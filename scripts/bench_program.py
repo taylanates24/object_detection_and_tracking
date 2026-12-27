@@ -93,10 +93,10 @@ class CudaMarks:
     def __init__(self) -> None:
         from cuda.bindings import runtime as cuda  # needs a GPU
 
-        from detection.trt_engine import _checked
+        from detection.cuda_status import checked
 
-        self._cuda, self._checked = cuda, _checked
-        self._events = [_checked(cuda.cudaEventCreate()) for _ in range(4)]
+        self._cuda, self._checked = cuda, checked
+        self._events = [checked(cuda.cudaEventCreate()) for _ in range(4)]
 
     def record(self, index: int, stream: Any) -> None:
         self._checked(self._cuda.cudaEventRecord(self._events[index], stream))
