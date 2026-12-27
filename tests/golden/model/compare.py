@@ -118,3 +118,21 @@ def compare(expected: Record, actual: Record) -> Result:
     return Result(
         comparison.problems, comparison.matched, comparison.box, comparison.score
     )
+
+
+def same_objects(expected: Record, actual: Record) -> tuple[int, int]:
+    """Return how many boxes are the same object, and how many boxes there are.
+
+    The same object is a box of the same class with an IoU of at least `MATCH_IOU`.
+    For engines, whose numbers are too far from those of the CPU to be compared one
+    by one. The boxes are counted on the side that has more of them, picture by
+    picture.
+    """
+    matched, total = 0, 0
+    for key in dict.fromkeys([*expected, *actual]):
+        first, second = expected.get(key, NO_BOXES), actual.get(key, NO_BOXES)
+        total += max(len(first.labels), len(second.labels))
+        for label in np.intersect1d(first.labels, second.labels):
+            of_first, of_second = _rows_of(first, label), _rows_of(second, label)
+            matched += len(match(of_first.boxes, of_second.boxes, MATCH_IOU)[0])
+    return matched, total
