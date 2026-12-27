@@ -236,12 +236,14 @@ def _stub_engine(
     return asked
 
 
-def _detector_section(folder: Path, score_thr: float = 0.25) -> DetectorConfig:
+def _detector_section(
+    folder: Path, score_thr: float = 0.25, resampling: str = "cv2"
+) -> DetectorConfig:
     """A model of two classes with an input 32 high and 64 wide."""
     model = folder / "model.yaml"
     values = dict(classes=["bus", "car"], height=32, width=64, resize="stretch")
     values.update(pad_value=None, channels="bgr", divide_by=1, nms_iou=None)
-    values.update(resampling="cv2")
+    values.update(resampling=resampling)
     model.write_text(yaml.safe_dump(values))
     return DetectorConfig(str(model), "model.engine", score_thr)
 
@@ -257,6 +259,22 @@ def test_the_detector_section_makes_the_detector(
     assert detector.class_names == ("bus", "car")
     found = detector.detect(np.zeros((32, 64, 3), np.uint8))
     assert found.scores.tolist() == pytest.approx([0.3])  # 0.2 is under score_thr
+
+
+def test_a_model_trained_with_pillow_prepares_its_input_on_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_engine(monkeypatch, (1, 3, 32, 64), 2)
+    made = []
+    stub = types.ModuleType("detection.cuda_detector")
+    stub.CudaDetector = lambda *arguments: made.append(arguments) or "on the GPU"
+    monkeypatch.setitem(sys.modules, "detection.cuda_detector", stub)
+
+    section = _detector_section(tmp_path, resampling="pil")
+
+    assert inference.load_detector(section) == "on the GPU"
+    ((model, engine, score_thr),) = made
+    assert (model.resampling, engine.classes, score_thr) == ("pil", 2, 0.25)
 
 
 @pytest.mark.parametrize("shape, classes", [((1, 3, 64, 32), 2), ((1, 3, 32, 64), 3)])

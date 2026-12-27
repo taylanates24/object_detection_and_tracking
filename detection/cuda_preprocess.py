@@ -153,6 +153,12 @@ class CudaPreprocessor:
         # the picture before this one may still be on its way to the GPU
         checked(cuda.cudaEventSynchronize(self._copied))
         np.copyto(size.staging, image)
+        self._send(size)
+        self._launch(size)
+        return Scale(self._model.width / width, self._model.height / height)
+
+    def _send(self, size: _Size) -> None:
+        """Queue the copy of the staged picture to the GPU."""
         checked(
             cuda.cudaMemcpyAsync(
                 size.picture,
@@ -163,8 +169,6 @@ class CudaPreprocessor:
             )
         )
         checked(cuda.cudaEventRecord(self._copied, self._handle))
-        self._launch(size)
-        return Scale(self._model.width / width, self._model.height / height)
 
     def _size_of(self, height: int, width: int) -> _Size:
         """Return the memory and the weights for pictures of this size."""

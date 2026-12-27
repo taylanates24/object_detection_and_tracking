@@ -7,8 +7,17 @@ What is timed is `inference.py` itself. Each turn runs it in a process of its ow
 which the functions it calls are replaced by ones that note when they started and
 ended, so no file of the program changes. The stages of a frame are decoding, preparing,
 the engine, turning its outputs into detections, tracking, drawing and writing the
-video. CUDA events on the stream of the engine split its call into the copy to the GPU,
-the model and the copy back, without a wait that the program does not make.
+video. CUDA events on the stream of the engine split its work into the copy to the GPU,
+the model and the copy back, without a wait that the program does not make. "detect" is
+preparing, the engine and the outputs into detections: all that happens to a picture in
+memory until its boxes.
+
+For a model whose input the program makes on the GPU (`detection.cuda_detector`),
+preparing is what the host does for it: it copies the picture into pinned memory and
+queues the copy to the GPU and the kernel. The engine is then timed from its start to
+the reading of the outputs, and the events split the work of the stream into the copy,
+the kernel, the model and the copy back. With `--compare-cpu` every case also takes
+turns with the input made on the CPU.
 
 Latency is the time from the start of the decoding of a frame to the end of its last
 stage. Throughput is the number of frames after the warm-up divided by the time between
@@ -24,6 +33,7 @@ whether both write the same video.
 """
 
 import argparse
+import functools
 import json
 import os
 import platform
@@ -63,7 +73,12 @@ STAGES = (
     "drawing",
     "encode",
 )
-SPLIT = ("copy_to_gpu", "model", "copy_from_gpu")  # of the call, by CUDA events
+# The work of a frame on the stream, by CUDA events, by the number of its parts: with
+# the input made on the CPU, and on the GPU
+SPLITS = {
+    3: ("copy_to_gpu", "model", "copy_from_gpu"),
+    4: ("copy_to_gpu", "kernel", "model", "copy_from_gpu"),
+}
 VARIANTS = ("program", "timers", "events", "sampled")  # of --cost
 PROGRAM_LINE = re.compile(r"frames: (\d+); ([\d.]+) ms a frame")
 POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
@@ -78,13 +93,26 @@ RERUNS = 2  # of a turn during which something else ran
 
 
 class Marks(Protocol):
-    """Four points in the queue of the GPU around the parts of a call."""
+    """Points in the queue of the GPU around the parts of the work of a frame."""
 
-    def record(self, index: int, stream: Any) -> None:
-        """Queue the point with this number."""
+    def record(self, stream: Any) -> None:
+        """Queue the next point."""
 
     def split(self) -> list[float]:
-        """Return the milliseconds between the points; the GPU must be done."""
+        """Return the milliseconds between the points queued since the last split.
+
+        The GPU must be done with them.
+        """
+
+
+class NoMarks:
+    """`Marks` of a turn without events: nothing is queued."""
+
+    def record(self, stream: Any) -> None:
+        pass
+
+    def split(self) -> list[float]:
+        return []
 
 
 class CudaMarks:
@@ -96,14 +124,18 @@ class CudaMarks:
         from detection.cuda_status import checked
 
         self._cuda, self._checked = cuda, checked
-        self._events = [checked(cuda.cudaEventCreate()) for _ in range(4)]
+        self._events = [checked(cuda.cudaEventCreate()) for _ in range(5)]
+        self._queued = 0
 
-    def record(self, index: int, stream: Any) -> None:
-        self._checked(self._cuda.cudaEventRecord(self._events[index], stream))
+    def record(self, stream: Any) -> None:
+        event = self._events[self._queued]
+        self._checked(self._cuda.cudaEventRecord(event, stream))
+        self._queued += 1
 
     def split(self) -> list[float]:
+        points, self._queued = self._events[: self._queued], 0
         elapsed = self._cuda.cudaEventElapsedTime
-        return [self._checked(elapsed(a, b)) for a, b in pairwise(self._events)]
+        return [self._checked(elapsed(a, b)) for a, b in pairwise(points)]
 
 
 class Recorder:
@@ -111,12 +143,18 @@ class Recorder:
 
     def __init__(self) -> None:
         self.stamps: defaultdict[str, list[tuple[float, float]]] = defaultdict(list)
-        self.split: list[list[float]] = []  # of every call of the engine, SPLIT
+        self.split: list[list[float]] = []  # of every run of the engine, SPLITS
         self.tracks: list[int] = []  # shown in every frame
 
     def add(self, stage: str, start: float) -> None:
         """Note a stage that started at `start` and ends now."""
         self.stamps[stage].append((start, time.perf_counter()))
+
+    def ran(self, start: float, marks: Marks) -> None:
+        """Note a run of the engine that started at `start`, and its parts."""
+        self.add("inference", start)
+        if split := marks.split():
+            self.split.append(split)
 
     def timed(self, stage: str, function: Callable[..., Any]) -> Callable[..., Any]:
         """Return `function`, noting every call of it as `stage`."""
@@ -142,32 +180,74 @@ def timed_engine(
     class Timed(base):  # type: ignore[misc]
         def __init__(self, *arguments: Any) -> None:
             super().__init__(*arguments)
-            self._marks = make_marks() if make_marks else None
+            self._marks = (make_marks or NoMarks)()
+            self._submitted = 0.0
 
         def __call__(self, images: np.ndarray) -> Any:
             start = time.perf_counter()
             outputs = super().__call__(images)
-            recorder.add("inference", start)
-            if self._marks:
-                recorder.split.append(self._marks.split())
+            recorder.ran(start, self._marks)
             return outputs
 
-        def _mark(self, index: int) -> None:
-            if self._marks:
-                self._marks.record(index, self._stream)
+        def read(self) -> Any:
+            # with an input made on the GPU: `submit` starts the run, `read` ends it
+            outputs = super().read()
+            recorder.ran(self._submitted, self._marks)
+            return outputs
+
+        def _mark(self) -> None:
+            self._marks.record(self._stream)
 
         def _copy_in(self, images: np.ndarray) -> None:
-            self._mark(0)
+            self._mark()
             super()._copy_in(images)
-            self._mark(1)
+            self._mark()
 
         def submit(self) -> None:
+            self._submitted = time.perf_counter()
             super().submit()
-            self._mark(2)
+            self._mark()
 
         def wait(self) -> None:
-            self._mark(3)  # the copies of the outputs are queued before this
+            self._mark()  # the copies of the outputs are queued before this
             super().wait()
+
+    return Timed
+
+
+def timed_preprocessor(
+    base: type, recorder: Recorder, make_marks: Callable[[], Marks] | None
+) -> type:
+    """Return `base`, like `CudaPreprocessor`, that notes the time of its calls.
+
+    With `make_marks`, the queue of the GPU is marked around the copy of the picture
+    and after the kernel; the marks are those of the engine, so `make_marks` has to
+    give the same ones every time.
+    """
+
+    class Timed(base):  # type: ignore[misc]
+        def __init__(self, model: Any, stream: int, destination: int) -> None:
+            super().__init__(model, stream, destination)
+            self._marked = stream
+            self._marks = (make_marks or NoMarks)()
+
+        def submit(self, image: np.ndarray) -> Any:
+            start = time.perf_counter()
+            scale = super().submit(image)
+            recorder.add("preprocess", start)
+            return scale
+
+        def _mark(self) -> None:
+            self._marks.record(self._marked)
+
+        def _send(self, size: Any) -> None:
+            self._mark()
+            super()._send(size)
+            self._mark()
+
+        def _launch(self, size: Any) -> None:
+            super()._launch(size)
+            self._mark()
 
     return Timed
 
@@ -265,20 +345,27 @@ def run_program(config: str, recorder: Recorder) -> dict[str, Any]:
 
 
 def child(arguments: Sequence[str]) -> None:
-    """Run one measured turn: `--child CONFIG RECORD [--no-events]`."""
+    """Run one measured turn: `--child CONFIG RECORD`, and the flags of the turn."""
     parser = argparse.ArgumentParser()
     parser.add_argument("config")
     parser.add_argument("record", type=Path)
     parser.add_argument("--no-events", action="store_true")
+    parser.add_argument("--cpu-preprocess", action="store_true")
     options = parser.parse_args(arguments)
     recorder = Recorder()
     start = time.perf_counter()
-    from detection import trt_engine  # needs TensorRT and a GPU
+    from detection import cuda_preprocess, resample, trt_engine  # need a GPU
 
     imported = time.perf_counter() - start
-    make_marks = None if options.no_events else CudaMarks
+    make_marks = None if options.no_events else functools.cache(CudaMarks)
     engine = timed_engine(trt_engine.TrtEngine, recorder, make_marks)
     trt_engine.TrtEngine = engine  # type: ignore[assignment, misc]
+    preprocessor = timed_preprocessor(
+        cuda_preprocess.CudaPreprocessor, recorder, make_marks
+    )
+    cuda_preprocess.CudaPreprocessor = preprocessor  # type: ignore[assignment, misc]
+    if options.cpu_preprocess:  # the program chooses the CPU then
+        resample.runs_on_gpu = lambda model: False
     record = run_program(options.config, recorder)
     options.record.write_text(json.dumps({**record, "import_s": imported}))
 
@@ -341,15 +428,25 @@ def _spans(record: dict[str, Any], stages: Sequence[str]) -> np.ndarray:
     return np.array([stamps[stage] for stage in stages])
 
 
-def _split(record: dict[str, Any], call_ms: np.ndarray) -> dict[str, np.ndarray]:
-    """Return the parts of the calls of the engine, and what the call has besides."""
+def _split(
+    record: dict[str, Any], stages: dict[str, np.ndarray]
+) -> dict[str, np.ndarray]:
+    """Return the parts of the work on the stream, and what the host has besides.
+
+    "call_rest" is the time of the call of the engine that no part takes. With the
+    input made on the GPU the work starts while it is prepared, so it is the time of
+    both stages that no part takes.
+    """
     if not record["split"]:
         return {}
-    if len(record["split"]) != len(call_ms):
-        raise SystemExit("The calls of the engine and their marks differ in number.")
+    if len(record["split"]) != len(stages["inference"]):
+        raise SystemExit("The runs of the engine and their marks differ in number.")
     parts = np.array(record["split"]).T
-    columns = dict(zip(SPLIT, parts, strict=True))
-    columns["call_rest"] = call_ms - parts.sum(axis=0)
+    columns = dict(zip(SPLITS[len(parts)], parts, strict=True))
+    host = stages["inference"]
+    if "kernel" in columns:
+        host = host + stages["preprocess"]
+    columns["call_rest"] = host - parts.sum(axis=0)
     return columns
 
 
@@ -371,7 +468,10 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
         raise SystemExit(f"The video has {frames} frames, the warm-up {warmup}.")
     durations = 1000 * (spans[..., 1] - spans[..., 0])
     columns = dict(zip(stages, durations, strict=True))
-    columns |= _split(record, columns["inference"])
+    columns["detect"] = sum(
+        columns[stage] for stage in ("preprocess", "inference", "postprocess")
+    )
+    columns |= _split(record, columns)
     end = spans[-1, :, 1]
     latency = 1000 * (end - spans[0, :, 0])
     unexplained = (latency - durations.sum(axis=0))[warmup:]
@@ -500,6 +600,7 @@ class Case(NamedTuple):
     name: str
     config: str  # its file
     output: str | None  # the video it writes
+    cpu: bool = False  # the input is made on the CPU even if it could be on the GPU
 
 
 def wait_until_free(plan: Plan) -> dict[str, Any]:
@@ -515,9 +616,11 @@ def wait_until_free(plan: Plan) -> dict[str, Any]:
         time.sleep(10)
 
 
-def child_command(config: str, record: Path, events: bool = True) -> list[str]:
+def child_command(case: Case, record: Path, events: bool = True) -> list[str]:
     command = [sys.executable, "-m", "scripts.bench_program", "--child"]
-    command += [config, str(record)]
+    command += [case.config, str(record)]
+    if case.cpu:
+        command.append("--cpu-preprocess")
     return command if events else [*command, "--no-events"]
 
 
@@ -533,7 +636,7 @@ def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
     """Run one case once and watch it."""
     before = wait_until_free(plan)
     record_path, log = folder / "record.json", folder / "log.txt"
-    watched = usage.watch(child_command(case.config, record_path), log)
+    watched = usage.watch(child_command(case, record_path), log)
     if watched.returncode:
         raise SystemExit(f"{case.name} failed:\n{log.read_text()[-3000:]}")
     record = json.loads(record_path.read_text())
@@ -635,7 +738,7 @@ def cost_turn(case: Case, plan: Plan, folder: Path, variant: str) -> dict[str, A
     assert case.output is not None
     wait_until_free(plan)
     log = folder / "log.txt"
-    command = child_command(case.config, folder / "record.json", variant != "timers")
+    command = child_command(case, folder / "record.json", variant != "timers")
     if variant == "program":
         command = [sys.executable, str(ROOT / "inference.py")]
         command += ["--infer_cfg", case.config]
@@ -722,6 +825,10 @@ def make_cases(options: argparse.Namespace, folder: Path) -> list[Case]:
                 path = folder / f"{number}.yaml"
                 path.write_text(yaml.safe_dump(config))
                 cases.append(Case(name, str(path), output if save else None))
+                if options.compare_cpu:
+                    cases.append(
+                        cases[-1]._replace(name=f"{name}, CPU input", cpu=True)
+                    )
     if len({case.name for case in cases}) != len(cases):
         raise SystemExit("The engine files and the videos need different names.")
     return cases
@@ -776,6 +883,11 @@ def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
         help="its tracker settings and score threshold are used",
     )
     parser.add_argument("--save-video", choices=("on", "off", "both"), default="both")
+    parser.add_argument(
+        "--compare-cpu",
+        action="store_true",
+        help="run every case also with the input prepared on the CPU, in turns",
+    )
     parser.add_argument("--rounds", type=int, default=5, help="turns of each case")
     parser.add_argument("--warmup", type=int, default=100, help="frames not timed")
     parser.add_argument(

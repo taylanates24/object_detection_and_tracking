@@ -44,7 +44,13 @@ def load_detector(config: DetectorConfig) -> Detector:
             f"{engine.classes} scores for a box; {config.model} says {expected} and "
             f"{len(model.classes)} classes."
         )
-    return ModelDetector(model, engine, config.score_thr)
+    from detection.resample import runs_on_gpu
+
+    if not runs_on_gpu(model):
+        return ModelDetector(model, engine, config.score_thr)
+    from detection.cuda_detector import CudaDetector
+
+    return CudaDetector(model, engine, config.score_thr)
 
 
 def process_frame(

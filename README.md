@@ -95,7 +95,7 @@ pip install -r requirements-tensorrt.txt -c constraints.txt
 python inference.py --infer_cfg inference.yaml
 ```
 
-It needs an engine, [built from the checkpoint](#export-the-model-to-onnx) on the machine that runs it. In the `detector` section of `inference.yaml`, `model` names the file that says what the model takes and gives, `models/yolox_x.yaml` for YOLOX-x, `engine` the engine file, and `score_thr` the least score of a detection. Set them and the path of the video; a relative path is taken from the folder you run the program in.
+It needs an engine, [built from the checkpoint](#export-the-model-to-onnx) on the machine that runs it. For a model that was trained with Pillow and takes the whole picture stretched to its input, as D-FINE, the input is [prepared on the GPU](#input-prepared-on-the-gpu). In the `detector` section of `inference.yaml`, `model` names the file that says what the model takes and gives, `models/yolox_x.yaml` for YOLOX-x, `engine` the engine file, and `score_thr` the least score of a detection. Set them and the path of the video; a relative path is taken from the folder you run the program in.
 
 ### Export the model to ONNX
 
@@ -148,6 +148,12 @@ detector = ModelDetector(model, TrtEngine("model.engine"), score_thr=0.4)
 ```
 
 An engine runs only with the version of TensorRT that built it and on the kind of GPU it was built on, so build it on the machine that runs it, and load only engines you built yourself. The precision comes from the model: the FP16 copy gives an FP16 engine. TF32, which TensorRT allows for FP32 layers by default, is turned off so that an FP32 engine computes what the FP32 model says; `--tf32` leaves it on.
+
+### Input prepared on the GPU
+
+For a model whose file says `resampling: pil` and `resize: stretch`, as `models/dfine_s.yaml`, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
+
+The kernel is compiled when the program starts, with NVRTC, the compiler of CUDA; `requirements-tensorrt.txt` installs it. The engine has to take float32 images, as the engines of the exported models do, the FP16 ones too. Other models, such as YOLOX-x, which was trained with the resize of OpenCV, have their input prepared on the CPU.
 
 ### Average precision
 
@@ -259,14 +265,14 @@ A [closed pull request](https://github.com/taylanates24/object_detection_and_tra
 
 The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
-`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the call of the engine into the copy to the GPU, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the latency that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
+`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the work of the GPU into the copy to the GPU, the kernel that prepares the input if the program uses one, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the latency that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
 
 ```bash
 python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
     --video video.mp4 --rounds 5 --output result.json
 ```
 
-With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
+With `--compare-cpu` every case also takes turns with the input prepared on the CPU. With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
 
 ## Project structure
 
