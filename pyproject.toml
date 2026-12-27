@@ -32,6 +32,7 @@ omit = [
     # these need a CUDA device; tests/test_trt_engine.py, tests/test_cuda_preprocess.py
     "detection/trt_engine.py",
     "detection/cuda_preprocess.py",
+    "detection/cuda_memory.py",
     "detection/cuda_status.py",
 ]
 

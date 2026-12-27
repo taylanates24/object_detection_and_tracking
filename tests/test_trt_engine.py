@@ -123,9 +123,14 @@ def test_the_parts_of_a_call_give_what_the_call_gives(tmp_path: Path) -> None:
         engine.submit()
         engine.wait()
     found = engine.read()
+    engine.submit()
+    engine.copy_out()
+    engine.wait()
+    fetched = engine.fetch()
 
-    np.testing.assert_array_equal(found[0], boxes)
-    np.testing.assert_array_equal(found[1], scores)
+    for outputs in (found, fetched):
+        np.testing.assert_array_equal(outputs[0], boxes)
+        np.testing.assert_array_equal(outputs[1], scores)
     with pytest.raises(ValueError, match="takes images of shape"):
         engine.send(np.zeros((1, 3, 8, 2), np.float32))
 

@@ -6,7 +6,6 @@ the values of the pixels come from a table computed as on the CPU. The kernel is
 compiled with NVRTC when a `CudaPreprocessor` is made.
 """
 
-import ctypes
 import weakref
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -16,6 +15,7 @@ from cuda.bindings import runtime as cuda
 from cuda.core import Device, LaunchConfig, Program, ProgramOptions, Stream, launch
 from cuda.pathfinder import load_nvidia_dynamic_lib
 
+from detection.cuda_memory import CudaMemory
 from detection.cuda_status import checked
 from detection.model import ModelSpec
 from detection.preprocess import Scale
@@ -50,46 +50,6 @@ def compile_kernel(source: str) -> Any:
     )
     program = Program(source, "c++", options=options)
     return program.compile("cubin").get_kernel(KERNEL)
-
-
-def _free(blocks: list[tuple[Any, int]]) -> None:
-    while blocks:
-        free, pointer = blocks.pop()
-        free(pointer)
-
-
-class _Memory:
-    """Blocks of GPU memory and of pinned host memory that are freed together."""
-
-    def __init__(self) -> None:
-        self._blocks: list[tuple[Any, int]] = []
-        self.free = weakref.finalize(self, _free, self._blocks)
-
-    def on_gpu(self, size: int) -> int:
-        pointer = int(checked(cuda.cudaMalloc(size)))
-        self._blocks.append((cuda.cudaFree, pointer))
-        return pointer
-
-    def upload(self, array: np.ndarray) -> int:
-        """Return a copy of `array` on the GPU."""
-        pointer = self.on_gpu(array.nbytes)
-        checked(
-            cuda.cudaMemcpy(
-                pointer,
-                array.ctypes.data,
-                array.nbytes,
-                cuda.cudaMemcpyKind.cudaMemcpyHostToDevice,
-            )
-        )
-        return pointer
-
-    def pinned(self, shape: tuple[int, ...]) -> np.ndarray:
-        """Return a uint8 array in pinned host memory."""
-        size = int(np.prod(shape))
-        pointer = int(checked(cuda.cudaHostAlloc(size, cuda.cudaHostAllocDefault)))
-        self._blocks.append((cuda.cudaFreeHost, pointer))
-        block = (ctypes.c_uint8 * size).from_address(pointer)
-        return np.ctypeslib.as_array(block).reshape(shape)
 
 
 class _Size(NamedTuple):
@@ -129,11 +89,11 @@ class CudaPreprocessor:
         self._handle = stream
         self._stream = Stream.from_handle(int(stream))
         self._destination = int(destination)
-        self._fixed = _Memory()
+        self._fixed = CudaMemory()
         self._values = self._fixed.upload(value_table(model.divide_by))
         self._copied = checked(cuda.cudaEventCreate())
         weakref.finalize(self, cuda.cudaEventDestroy, self._copied)
-        self._memory = _Memory()
+        self._memory = CudaMemory()
         self._size: _Size | None = None
 
     def submit(self, image: np.ndarray) -> Scale:
@@ -147,15 +107,42 @@ class CudaPreprocessor:
         Returns:
             The scale of the image in the input.
         """
+        scale = self.stage(image)
+        self.queue()
+        # from here on the stream has read the staged picture when it gets here
+        checked(cuda.cudaEventRecord(self._copied, self._handle))
+        return scale
+
+    # The two parts of `submit`: what the host does, and what is queued for the GPU.
+
+    def stage(self, image: np.ndarray) -> Scale:
+        """Copy `image` into pinned memory, from where `queue` sends it.
+
+        Waits until what `submit` queued before has read the picture before. After
+        work that `queue` alone queued, the caller has to wait for the stream.
+
+        Returns:
+            The scale of the image in the input.
+        """
         check_image(image)
         height, width = image.shape[:2]
         size = self._size_of(height, width)
         # the picture before this one may still be on its way to the GPU
         checked(cuda.cudaEventSynchronize(self._copied))
         np.copyto(size.staging, image)
-        self._send(size)
-        self._launch(size)
         return Scale(self._model.width / width, self._model.height / height)
+
+    def queue(self) -> None:
+        """Queue the copy of the staged picture to the GPU and the kernel.
+
+        Nothing but work of the GPU on fixed addresses is queued, so a CUDA graph
+        can capture it; it stays right for every picture of the size of the last one
+        that was staged.
+        """
+        if self._size is None:
+            raise RuntimeError("No picture was staged.")
+        self._send(self._size)
+        self._launch(self._size)
 
     def _send(self, size: _Size) -> None:
         """Queue the copy of the staged picture to the GPU."""
@@ -168,7 +155,6 @@ class CudaPreprocessor:
                 self._handle,
             )
         )
-        checked(cuda.cudaEventRecord(self._copied, self._handle))
 
     def _size_of(self, height: int, width: int) -> _Size:
         """Return the memory and the weights for pictures of this size."""
@@ -177,7 +163,7 @@ class CudaPreprocessor:
         checked(cuda.cudaStreamSynchronize(self._handle))  # nothing reads the old
         self._size = None
         self._memory.free()
-        self._memory = memory = _Memory()
+        self._memory = memory = CudaMemory()
         x = weight_table(width, self._model.width)
         y = weight_table(height, self._model.height)
         tables = (x.bounds, x.weights, y.bounds, y.weights)

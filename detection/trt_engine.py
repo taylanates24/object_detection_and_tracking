@@ -12,15 +12,15 @@ import numpy as np
 import tensorrt as trt
 from cuda.bindings import runtime as cuda
 
+from detection.cuda_memory import CudaMemory
 from detection.cuda_status import checked as _checked
 
 INPUT = "images"
 OUTPUTS = ("boxes", "scores")
 
 
-def _free(stream: Any, buffers: list[Any]) -> None:
-    for buffer in buffers:
-        cuda.cudaFree(buffer)
+def _destroy(stream: Any) -> None:
+    cuda.cudaStreamSynchronize(stream)  # its memory is freed after it
     cuda.cudaStreamDestroy(stream)
 
 
@@ -48,8 +48,8 @@ def _load(path: str) -> Any:
 class TrtEngine:
     """An `Engine` of `detection.detector` for a TensorRT engine file.
 
-    The GPU memory of the input and the outputs is reserved once, when the engine is
-    loaded.
+    The GPU memory of the input and the outputs, and the pinned host memory that the
+    outputs are copied into, are reserved once, when the engine is loaded.
     """
 
     def __init__(self, path: str) -> None:
@@ -60,16 +60,21 @@ class TrtEngine:
         self._stream = _checked(cuda.cudaStreamCreate())
         self._shapes: dict[str, tuple[int, ...]] = {}
         self._types: dict[str, np.dtype] = {}
-        self._buffers: dict[str, Any] = {}
+        self._buffers: dict[str, int] = {}
+        self._memory = CudaMemory()
         for name in (INPUT, *OUTPUTS):
             shape = tuple(self._engine.get_tensor_shape(name))
             kind = np.dtype(trt.nptype(self._engine.get_tensor_dtype(name)))
-            buffer = _checked(cuda.cudaMalloc(int(np.prod(shape)) * kind.itemsize))
-            if not self._context.set_tensor_address(name, int(buffer)):
+            buffer = self._memory.on_gpu(int(np.prod(shape)) * kind.itemsize)
+            if not self._context.set_tensor_address(name, buffer):
                 raise RuntimeError(f"TensorRT refuses the memory of {name}.")
             self._shapes[name], self._types[name] = shape, kind
             self._buffers[name] = buffer
-        weakref.finalize(self, _free, self._stream, list(self._buffers.values()))
+        self._results = {  # where the outputs are copied to
+            name: self._memory.pinned(self._shapes[name], self._types[name])
+            for name in OUTPUTS
+        }
+        weakref.finalize(self, _destroy, self._stream)
 
     @property
     def input_shape(self) -> tuple[int, ...]:
@@ -96,16 +101,16 @@ class TrtEngine:
     @property
     def input_address(self) -> int:
         """The GPU memory of `images`: what is there is what `submit` runs on."""
-        return int(self._buffers[INPUT])
+        return self._buffers[INPUT]
 
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return `boxes` (1, n, 4) and `scores` (1, n, classes) for `images`."""
         images = self._as_input(images)  # kept until the stream has read it
         self._copy_in(images)
         self.submit()
-        boxes, scores = (self._read(name) for name in OUTPUTS)
+        self.copy_out()
         self.wait()
-        return boxes, scores
+        return self.fetch()
 
     # The parts of a call, each on its own, so that a run of the engine can be timed
     # without the copies.
@@ -125,11 +130,25 @@ class TrtEngine:
         """Wait until the GPU has done everything that was queued."""
         _checked(cuda.cudaStreamSynchronize(self._stream))
 
+    def copy_out(self) -> None:
+        """Queue the copies of the outputs to the host; do not wait."""
+        for name in OUTPUTS:
+            self._copy_out(name)
+
+    def fetch(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return `boxes` and `scores` as `copy_out` brought them.
+
+        The stream has to be waited for first. The arrays are new: they keep their
+        values when the engine runs again.
+        """
+        boxes, scores = (self._results[name].copy() for name in OUTPUTS)
+        return boxes, scores
+
     def read(self) -> tuple[np.ndarray, np.ndarray]:
         """Return `boxes` and `scores` as the last run of the engine left them."""
-        boxes, scores = (self._read(name) for name in OUTPUTS)
+        self.copy_out()
         self.wait()
-        return boxes, scores
+        return self.fetch()
 
     def _as_input(self, images: np.ndarray) -> np.ndarray:
         """Return `images` as one block of memory of the type the engine takes."""
@@ -151,9 +170,8 @@ class TrtEngine:
             )
         )
 
-    def _read(self, name: str) -> np.ndarray:
-        """Return a new array that the output is copied into on the stream."""
-        result = np.empty(self._shapes[name], self._types[name])
+    def _copy_out(self, name: str) -> None:
+        result = self._results[name]
         _checked(
             cuda.cudaMemcpyAsync(
                 result.ctypes.data,
@@ -163,4 +181,3 @@ class TrtEngine:
                 self._stream,
             )
         )
-        return result
