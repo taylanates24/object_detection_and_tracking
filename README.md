@@ -153,6 +153,8 @@ An engine runs only with the version of TensorRT that built it and on the kind o
 
 For a model whose file says `resampling: pil` and `resize: stretch`, as `models/dfine_s.yaml`, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
 
+From the second picture of a size on, the copy to the GPU, the resize, the engine and the copy of its outputs back are one [CUDA graph](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html), which the program launches in one call; a picture of another size is run step by step, and the graph is captured again if the next one has its size. If the work cannot be captured, the program says so once and queues it step by step, with the same outputs.
+
 The kernel is compiled when the program starts, with NVRTC, the compiler of CUDA; `requirements-tensorrt.txt` installs it. The engine has to take float32 images, as the engines of the exported models do, the FP16 ones too. Other models, such as YOLOX-x, which was trained with the resize of OpenCV, have their input prepared on the CPU.
 
 ### Average precision
