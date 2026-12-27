@@ -1,0 +1,5 @@
+# Python 3.12 and an NVIDIA GPU. To build and run TensorRT engines. The GPU tests need
+# requirements-export.txt too.
+-r requirements.txt
+tensorrt-cu13==11.5.0.63
+cuda-python==13.5.1
