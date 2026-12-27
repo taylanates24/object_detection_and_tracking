@@ -1,0 +1,356 @@
+"""`scripts/bench_program.py` and `scripts/usage.py`, with an engine that is not one.
+
+The program itself runs on a small video made here; its detector is the real one of a
+model, with an engine that has the parts of `TrtEngine` and finds one car.
+"""
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pytest
+import yaml
+
+import inference
+import video
+from config import read_config
+from detection.detector import ModelDetector
+from detection.model import ModelSpec
+from scripts import bench_program, usage
+
+MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
+SIZE = (128, 64)  # width, height
+FRAMES = 6
+GPU_ROW = "900, 50, 2505, 11201, 200.5, 60"
+STAGES = bench_program.STAGES
+
+
+class Engine:
+    """The parts that `TrtEngine` makes a call of; it finds one car."""
+
+    def __init__(self, path: str = "") -> None:
+        self._stream = "stream"
+
+    def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        self._copy_in(images)
+        self.submit()
+        boxes, scores = self._read("boxes"), self._read("scores")
+        self.wait()
+        return boxes, scores
+
+    def _copy_in(self, images: np.ndarray) -> None:
+        pass
+
+    def submit(self) -> None:
+        pass
+
+    def wait(self) -> None:
+        pass
+
+    def _read(self, name: str) -> np.ndarray:
+        found = {"boxes": [[[4, 4, 40, 28]]], "scores": [[[0.9]]]}
+        return np.array(found[name], np.float32)
+
+
+class Marks:
+    """Remembers the points that were marked; every call splits into 1, 2, 0.5 ms."""
+
+    def __init__(self) -> None:
+        self.marked: list[int] = []
+
+    def record(self, index: int, stream: Any) -> None:
+        assert stream == "stream"
+        self.marked.append(index)
+
+    def split(self) -> list[float]:
+        return [1.0, 2.0, 0.5]
+
+
+def _make_video(path: Path, shade: int = 0) -> None:
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter.fourcc(*"mp4v"), 30, SIZE)
+    for number in range(FRAMES):
+        writer.write(np.full((SIZE[1], SIZE[0], 3), shade + 20 * number, np.uint8))
+    writer.release()
+
+
+def _config(folder: Path, out: str, save: bool = True) -> str:
+    path = folder / f"{out}.yaml"
+    values = {
+        "tracker": {},
+        "detector": {"model": "m.yaml", "engine": "m.engine", "score_thr": 0.4},
+        "input_video": str(folder / "in.mp4"),
+        "save_video": save,
+        "save_video_path": str(folder / out),
+    }
+    path.write_text(yaml.safe_dump(values))
+    return str(path)
+
+
+@pytest.fixture
+def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Run the program on a video in `tmp_path`, noting its stages."""
+    _make_video(tmp_path / "in.mp4")
+    marks = Marks()
+
+    def run(save: bool = True) -> tuple[dict[str, Any], Marks]:
+        recorder = bench_program.Recorder()
+        engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
+        monkeypatch.setattr(
+            inference,
+            "load_detector",
+            lambda section: ModelDetector(MODEL, engine("m"), section.score_thr),
+        )
+        config = _config(tmp_path, "measured.mp4", save)
+        return bench_program.run_program(config, recorder), marks
+
+    return run
+
+
+@pytest.mark.parametrize("save", [True, False])
+def test_every_frame_is_in_every_stage_once_and_in_order(
+    measured: Any, save: bool
+) -> None:
+    record, marks = measured(save)
+
+    stages = STAGES if save else STAGES[:-1]
+    stamps = record["stamps"]
+    assert [len(stamps[stage]) for stage in stages] == [FRAMES] * len(stages)
+    assert ("encode" in stamps) == save
+    for number in range(FRAMES):
+        times = [time for stage in stages for time in stamps[stage][number]]
+        assert times == sorted(times)
+    assert marks.marked == [0, 1, 2, 3] * FRAMES
+    assert record["split"] == [[1.0, 2.0, 0.5]] * FRAMES
+    assert record["tracks"] == [0] + [1] * (FRAMES - 1)  # confirmed on its second frame
+    assert bench_program.analyze(record, warmup=2)["frames"] == FRAMES - 2
+
+
+def test_the_measured_program_writes_what_the_program_writes(
+    measured: Any, tmp_path: Path
+) -> None:
+    measured()
+    config = read_config(_config(tmp_path, "plain.mp4"))
+    inference.run(config, lambda section: ModelDetector(MODEL, Engine(), 0.4))
+
+    plain, timed = str(tmp_path / "plain.mp4"), str(tmp_path / "measured.mp4")
+    assert bench_program.same_videos(plain, timed)
+
+
+def test_the_program_is_as_it_was_after_a_measurement(measured: Any) -> None:
+    tracker, draw = inference.Tracker, inference.draw_tracks
+
+    measured()
+
+    assert inference.open_video is video.open_video
+    assert inference.open_output is video.open_output
+    assert inference.Tracker is tracker and inference.draw_tracks is draw
+
+
+def test_videos_that_differ_are_not_the_same(tmp_path: Path) -> None:
+    _make_video(tmp_path / "one.mp4")
+    _make_video(tmp_path / "other.mp4", shade=60)
+
+    one, other = str(tmp_path / "one.mp4"), str(tmp_path / "other.mp4")
+    assert bench_program.same_videos(one, one)
+    assert not bench_program.same_videos(one, other)
+    assert not bench_program.same_videos(one, str(tmp_path / "none.mp4"))
+
+
+def _record() -> dict[str, Any]:
+    """Four frames that start 10 ms apart and take 25 ms, so they overlap."""
+    offsets = {  # of each stage in its frame, milliseconds
+        "decode": (0, 2),
+        "preprocess": (2, 6),
+        "inference": (6, 16),
+        "postprocess": (16, 17),
+        "tracker": (18, 19),  # 1 ms in no stage before it
+        "drawing": (19, 20),
+        "encode": (22, 25),  # and 2 ms here
+    }
+    stamps = {
+        stage: [[1 + (10 * n + a) / 1000, 1 + (10 * n + b) / 1000] for n in range(4)]
+        for stage, (a, b) in offsets.items()
+    }
+    stamps["load"] = [[0, 0.5]]
+    stamps["close"] = [[1.9, 1.904]]
+    split = [[2.0, 6.0, 1.0]] * 4
+    return {"run": [0, 2], "stamps": stamps, "split": split, "tracks": [0, 2, 3, 4]}
+
+
+def test_latency_throughput_and_the_unexplained_rest() -> None:
+    result = bench_program.analyze(_record(), warmup=1)
+
+    assert result["frames"] == 3
+    assert result["latency"] == pytest.approx({"p50": 25, "p95": 25})
+    assert result["throughput_fps"] == pytest.approx(100)  # not 1000 / 25
+    assert result["unexplained"] == pytest.approx({"p50_ms": 3, "share": 3 / 25})
+    assert result["stages"]["inference"]["p50"] == pytest.approx(10)
+    assert result["stages"]["model"]["p50"] == pytest.approx(6)
+    assert result["stages"]["call_rest"]["p50"] == pytest.approx(1)
+    assert result["model_share"] == pytest.approx(0.6)
+    assert result["load_s"] == pytest.approx(0.5)
+    assert result["close_ms"] == pytest.approx(4)
+    assert result["run_fps"] == pytest.approx(2)
+    assert result["tracks_a_frame"] == pytest.approx(3)
+
+
+def test_a_stage_that_is_not_seen_stops_the_analysis() -> None:
+    record = _record()
+    del record["stamps"]["tracker"]
+
+    with pytest.raises(SystemExit, match="tracker was seen 0 times for 4 frames"):
+        bench_program.analyze(record, warmup=1)
+
+
+def test_the_levels_of_a_stage_are_told_apart() -> None:
+    jitter = np.tile(np.linspace(-0.05, 0.05, 100), 2)
+    times = np.repeat([2.35, 3.3, 4.75], [120, 60, 20]) + jitter
+
+    found = bench_program.levels(times)
+
+    assert found is not None
+    assert [one["share"] for one in found] == pytest.approx([0.6, 0.3, 0.1])
+    assert [one["p50"] for one in found] == pytest.approx([2.35, 3.3, 4.75], abs=0.05)
+
+
+def test_one_level_with_a_tail_or_a_wide_spread_is_not_split() -> None:
+    tail = 2.0 + np.random.default_rng(0).gamma(2, 0.3, 5000)
+    flat = np.linspace(2, 5, 5000)
+
+    assert bench_program.levels(tail) is None
+    assert bench_program.levels(flat) is None
+    assert bench_program.levels(np.full(10, 2.2)) is None
+
+
+def test_the_numbers_of_the_rounds_are_joined_key_by_key() -> None:
+    rounds = [
+        {"a": {"b": 1}, "c": None},
+        {"a": {"b": 5}, "c": {"d": 2}},
+        {"a": {"b": 3}, "c": None},
+    ]
+
+    joined = bench_program.combine(rounds)
+
+    assert joined["a"]["b"] == {"median": 3, "min": 1, "max": 5, "rounds": 3}
+    assert joined["c"]["d"] == {"median": 2, "min": 2, "max": 2, "rounds": 1}
+
+
+def test_a_disturbed_turn_is_run_again_and_kept() -> None:
+    turns = iter([["a game"], [], *[["a game"]] * 3])
+
+    def take(name: str) -> dict[str, Any]:
+        return {"disturbed": next(turns), "program_ms": 1.0, "process_s": 1.0}
+
+    measured = bench_program.measure(["case"], 2, take)
+
+    assert [one["round"] for one in measured["case"]] == [1, 1, 2, 2, 2]
+
+
+def test_the_sampler_sees_what_a_command_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = f"import time; print({GPU_ROW!r}, flush=True); time.sleep(60)"
+    monkeypatch.setattr(usage, "GPU_COMMAND", [sys.executable, "-c", rows])
+    script = (
+        "import time\n"
+        "held = bytearray(b'x') * (200 * 2**20)\n"
+        "until = time.time() + 2\n"
+        "while time.time() < until: pass\n"
+        "print('done')"
+    )
+
+    watched = usage.watch([sys.executable, "-c", script], tmp_path / "log.txt")
+    first, last = watched.samples[0].time, watched.samples[-1].time
+    result = usage.summarize(watched, first, last, before_mib=400)
+
+    assert watched.returncode == 0
+    assert (tmp_path / "log.txt").read_text() == "done\n"
+    run = result["run"]
+    assert 200 <= run["ram_peak_mib"] < 400
+    assert 200 <= run["pss_peak_mib"] < 400
+    assert 50 < run["cpu_mean_percent"] < 130  # one CPU
+    assert run["vram_peak_mib"] == 500
+
+
+def test_every_case_gets_a_config_that_the_program_accepts(tmp_path: Path) -> None:
+    options = bench_program._arguments(
+        ["--run", "models/dfine_s.yaml", "a.engine", "--video", "v.mp4"]
+    )
+
+    cases = bench_program.make_cases(options, tmp_path)
+
+    assert [case.name for case in cases] == ["a v written", "a v not written"]
+    written, silent = (read_config(case.config) for case in cases)
+    assert written.output_video == cases[0].output
+    assert silent.output_video is None and cases[1].output is None
+    assert written.tracking.skip_frame == 0
+    assert written.detector.engine == str(Path("a.engine").resolve())
+
+
+def test_the_command_runs_the_turns_and_writes_the_numbers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    record = {**_record(), "import_s": 0.25}
+    script = (
+        "import json, sys, time\n"
+        f"json.dump({record!r}, open(sys.argv[1], 'w'))\n"
+        "print('frames: 4; 22.0 ms a frame to detect, track and draw')\n"
+        "time.sleep(0.5)"
+    )
+
+    def child(config: str, path: Path, events: bool = True) -> list[str]:
+        return [sys.executable, "-c", script, str(path)]
+
+    rows = f"import time; print({GPU_ROW!r}, flush=True); time.sleep(60)"
+    monkeypatch.setattr(usage, "GPU_COMMAND", [sys.executable, "-c", rows])
+    monkeypatch.setattr(bench_program, "child_command", child)
+    monkeypatch.setattr(bench_program, "gpu_state", lambda: {"memory.used": "400"})
+    monkeypatch.setattr(
+        bench_program, "busy_reasons", lambda limit: ([], {"memory.used": "400"})
+    )
+    # what else runs on the machine of the test is not its business
+    monkeypatch.setattr(usage, "machine_seconds", lambda: 0.0)
+    _make_video(tmp_path / "v.mp4")
+    arguments = ["--run", "models/dfine_s.yaml", "a.engine", "--warmup", "1"]
+    arguments += ["--video", str(tmp_path / "v.mp4"), "--save-video", "on"]
+    arguments += ["--rounds", "2", "--output", str(tmp_path / "out.json")]
+
+    bench_program.main(arguments)
+
+    report = json.loads((tmp_path / "out.json").read_text())
+    assert report["videos"]["v.mp4"]["frames"] == FRAMES
+    one = report["cases"]["a v written"]
+    assert one["summary"]["rounds_used"] == 2
+    assert one["summary"]["throughput_fps"]["median"] == pytest.approx(100)
+    assert one["summary"]["program_ms"]["median"] == 22
+    assert one["summary"]["load_s"]["median"] == pytest.approx(0.75)
+    assert one["rounds"][0]["result"]["stamps_ms"]["decode"][0] == [1000, 1002]
+    assert "throughput, frames a second: 100.0" in capsys.readouterr().out
+
+
+@pytest.mark.gpu
+def test_an_engine_that_is_marked_gives_what_the_engine_gives(tmp_path: Path) -> None:
+    pytest.importorskip("tensorrt")
+    pytest.importorskip("onnxruntime")
+    from tests import test_trt_engine as trt  # builds a small model and its engine
+
+    path = str(tmp_path / "small.engine")
+    trt.build_engine.build_engine(trt._small_model(tmp_path / "small.onnx"), path)
+    recorder = bench_program.Recorder()
+    marked_class = bench_program.timed_engine(
+        trt.TrtEngine, recorder, bench_program.CudaMarks
+    )
+    plain, marked = trt.TrtEngine(path), marked_class(path)
+    images = np.arange(48, dtype=np.float32).reshape(trt.SHAPE)
+
+    for expected, found in zip(plain(images), marked(images), strict=True):
+        np.testing.assert_array_equal(expected, found)
+
+    (split,) = recorder.split
+    assert len(split) == 3 and min(split) >= 0
+    assert len(recorder.stamps["inference"]) == 1

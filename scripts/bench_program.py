@@ -1,0 +1,840 @@
+"""Measure where the time of the program goes, on a video, on an NVIDIA GPU.
+
+python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
+    --video video.mp4 --rounds 5 --output result.json
+
+What is timed is `inference.py` itself. Each turn runs it in a process of its own, in
+which the functions it calls are replaced by ones that note when they started and
+ended, so no file of the program changes. The stages of a frame are decoding, preparing,
+the engine, turning its outputs into detections, tracking, drawing and writing the
+video. CUDA events on the stream of the engine split its call into the copy to the GPU,
+the model and the copy back, without a wait that the program does not make.
+
+Latency is the time from the start of the decoding of a frame to the end of its last
+stage. Throughput is the number of frames after the warm-up divided by the time between
+the ends of the frames. What is left of the latency after the stages is reported as
+unexplained. While a turn runs, its memory, CPU and GPU use are sampled from outside
+(`scripts.usage`).
+
+The cases are every engine with every video, with and without writing the output, and
+they take turns for `--rounds` rounds. A turn waits until the GPU and the CPUs are free;
+one during which something else used them is marked and run again. With `--cost`, the
+program as it is runs beside the measured one, to tell what the measurement costs and
+whether both write the same video.
+"""
+
+import argparse
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
+from functools import partial
+from itertools import pairwise
+from pathlib import Path
+from typing import Any, NamedTuple, Protocol, cast
+
+import cv2
+import numpy as np
+import yaml
+
+import inference
+from detection import detector as detector_module
+from drawing import draw_tracks
+from scripts import usage
+from scripts.bench_detector import BUSY_MIB, gpu_state
+from tracking import Tracker
+from video import open_output, open_video
+
+ROOT = Path(__file__).resolve().parents[1]
+# of a frame, in the order they run; "inference" is the whole call of the engine
+STAGES = (
+    "decode",
+    "preprocess",
+    "inference",
+    "postprocess",
+    "tracker",
+    "drawing",
+    "encode",
+)
+SPLIT = ("copy_to_gpu", "model", "copy_from_gpu")  # of the call, by CUDA events
+VARIANTS = ("program", "timers", "events", "sampled")  # of --cost
+PROGRAM_LINE = re.compile(r"frames: (\d+); ([\d.]+) ms a frame")
+POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+# one reading is noisy, and the first ones still see PowerShell start: wait, then take
+# the median of five
+HOST_CPU = (
+    "Start-Sleep 2; $s = 1..5 | ForEach-Object { Start-Sleep -Milliseconds 700; "
+    "(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor "
+    "-Filter \"Name='_Total'\").PercentProcessorTime }; ($s | Sort-Object)[2]"
+)
+RERUNS = 2  # of a turn during which something else ran
+
+
+class Marks(Protocol):
+    """Four points in the queue of the GPU around the parts of a call."""
+
+    def record(self, index: int, stream: Any) -> None:
+        """Queue the point with this number."""
+
+    def split(self) -> list[float]:
+        """Return the milliseconds between the points; the GPU must be done."""
+
+
+class CudaMarks:
+    """`Marks` made of CUDA events."""
+
+    def __init__(self) -> None:
+        from cuda.bindings import runtime as cuda  # needs a GPU
+
+        from detection.trt_engine import _checked
+
+        self._cuda, self._checked = cuda, _checked
+        self._events = [_checked(cuda.cudaEventCreate()) for _ in range(4)]
+
+    def record(self, index: int, stream: Any) -> None:
+        self._checked(self._cuda.cudaEventRecord(self._events[index], stream))
+
+    def split(self) -> list[float]:
+        elapsed = self._cuda.cudaEventElapsedTime
+        return [self._checked(elapsed(a, b)) for a, b in pairwise(self._events)]
+
+
+class Recorder:
+    """Notes when every stage started and ended; the nth time is of the nth frame."""
+
+    def __init__(self) -> None:
+        self.stamps: defaultdict[str, list[tuple[float, float]]] = defaultdict(list)
+        self.split: list[list[float]] = []  # of every call of the engine, SPLIT
+        self.tracks: list[int] = []  # shown in every frame
+
+    def add(self, stage: str, start: float) -> None:
+        """Note a stage that started at `start` and ends now."""
+        self.stamps[stage].append((start, time.perf_counter()))
+
+    def timed(self, stage: str, function: Callable[..., Any]) -> Callable[..., Any]:
+        """Return `function`, noting every call of it as `stage`."""
+
+        def call(*arguments: Any) -> Any:
+            start = time.perf_counter()
+            result = function(*arguments)
+            self.add(stage, start)
+            return result
+
+        return call
+
+
+def timed_engine(
+    base: type, recorder: Recorder, make_marks: Callable[[], Marks] | None
+) -> type:
+    """Return `base`, an engine like `TrtEngine`, that notes the time of its calls.
+
+    With `make_marks`, the queue of the GPU is marked around the copy of the input,
+    the run of the model and the copies of the outputs.
+    """
+
+    class Timed(base):  # type: ignore[misc]
+        def __init__(self, *arguments: Any) -> None:
+            super().__init__(*arguments)
+            self._marks = make_marks() if make_marks else None
+
+        def __call__(self, images: np.ndarray) -> Any:
+            start = time.perf_counter()
+            outputs = super().__call__(images)
+            recorder.add("inference", start)
+            if self._marks:
+                recorder.split.append(self._marks.split())
+            return outputs
+
+        def _mark(self, index: int) -> None:
+            if self._marks:
+                self._marks.record(index, self._stream)
+
+        def _copy_in(self, images: np.ndarray) -> None:
+            self._mark(0)
+            super()._copy_in(images)
+            self._mark(1)
+
+        def submit(self) -> None:
+            super().submit()
+            self._mark(2)
+
+        def wait(self) -> None:
+            self._mark(3)  # the copies of the outputs are queued before this
+            super().wait()
+
+    return Timed
+
+
+class _TimedCapture:
+    """A capture of OpenCV whose reads that give a frame are noted as decoding."""
+
+    def __init__(self, capture: Any, recorder: Recorder) -> None:
+        self._capture, self._recorder = capture, recorder
+
+    def read(self) -> tuple[bool, Any]:
+        start = time.perf_counter()
+        found, frame = self._capture.read()
+        if found:
+            self._recorder.add("decode", start)
+        return found, frame
+
+
+class _TimedOutput:
+    """An output of `video` whose writes are noted as encoding."""
+
+    def __init__(self, output: Any, recorder: Recorder) -> None:
+        self.write = recorder.timed("encode", output.write)
+
+
+@contextmanager
+def _replaced(changes: list[tuple[Any, str, Any]]) -> Iterator[None]:
+    """Set the attributes for the length of the block."""
+    before = [(owner, name, getattr(owner, name)) for owner, name, _ in changes]
+    try:
+        for owner, name, value in changes:
+            setattr(owner, name, value)
+        yield
+    finally:
+        for owner, name, value in before:
+            setattr(owner, name, value)
+
+
+@contextmanager
+def instrumented(recorder: Recorder) -> Iterator[None]:
+    """Note the stages of every run of the program inside the block.
+
+    The engine is not wrapped here: see `timed_engine`.
+    """
+    load = inference.load_detector
+
+    @contextmanager
+    def timed_video(path: str) -> Iterator[Any]:
+        with open_video(path) as video:
+            capture = _TimedCapture(video.capture, recorder)
+            yield video._replace(capture=cast(cv2.VideoCapture, capture))
+
+    @contextmanager
+    def timed_output(path: str | None, video: Any) -> Iterator[Any]:
+        with open_output(path, video) as output:
+            yield output if path is None else _TimedOutput(output, recorder)
+            start = time.perf_counter()
+        recorder.add("close", start)  # the file is completed on leaving the block
+
+    def timed_draw(image: np.ndarray, tracks: Any, *rest: Any) -> None:
+        start = time.perf_counter()
+        draw_tracks(image, tracks, *rest)
+        recorder.add("drawing", start)
+        recorder.tracks.append(len(tracks.ids))
+
+    class TimedTracker(Tracker):
+        update = recorder.timed("tracker", Tracker.update)
+
+    changes = [
+        (inference, "open_video", timed_video),
+        (inference, "open_output", timed_output),
+        (inference, "draw_tracks", timed_draw),
+        (inference, "load_detector", recorder.timed("load", load)),
+        (inference, "Tracker", TimedTracker),
+    ]
+    for name in ("preprocess", "postprocess"):
+        function = recorder.timed(name, getattr(detector_module, name))
+        changes.append((detector_module, name, function))
+    with _replaced(changes):
+        yield
+
+
+def run_program(config: str, recorder: Recorder) -> dict[str, Any]:
+    """Run the program on a config file and return what was noted."""
+    with instrumented(recorder):
+        start = time.perf_counter()
+        inference.main(["--infer_cfg", config])
+        end = time.perf_counter()
+    return {
+        "run": [start, end],
+        "stamps": recorder.stamps,
+        "split": recorder.split,
+        "tracks": recorder.tracks,
+    }
+
+
+def child(arguments: Sequence[str]) -> None:
+    """Run one measured turn: `--child CONFIG RECORD [--no-events]`."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("config")
+    parser.add_argument("record", type=Path)
+    parser.add_argument("--no-events", action="store_true")
+    options = parser.parse_args(arguments)
+    recorder = Recorder()
+    start = time.perf_counter()
+    from detection import trt_engine  # needs TensorRT and a GPU
+
+    imported = time.perf_counter() - start
+    make_marks = None if options.no_events else CudaMarks
+    engine = timed_engine(trt_engine.TrtEngine, recorder, make_marks)
+    trt_engine.TrtEngine = engine  # type: ignore[assignment, misc]
+    record = run_program(options.config, recorder)
+    options.record.write_text(json.dumps({**record, "import_s": imported}))
+
+
+def _percentiles(values: np.ndarray) -> dict[str, float]:
+    return {
+        "p50": float(np.percentile(values, 50)),
+        "p95": float(np.percentile(values, 95)),
+    }
+
+
+def levels(values: np.ndarray) -> list[dict[str, float]] | None:
+    """Tell apart the levels of a stage whose frames fall around a few values.
+
+    A level is a peak of the histogram of the times: 0.5 ms or more from every higher
+    peak, with a dip to under half of its height between them, and 2 % of the frames
+    or more around it.
+
+    Returns:
+        The share of the frames and their p50 for every level, the fastest first; each
+        frame belongs to the nearest one. None if there is only one level.
+    """
+    edges = np.arange(values.min(), values.max() + 0.2, 0.1)
+    heights = np.convolve(np.histogram(values, edges)[0], [1, 1, 1], "same")
+    peaks: list[int] = []
+    for index in np.argsort(-heights, kind="stable"):
+        if heights[index] < 0.02 * values.size:
+            break
+        if all(
+            abs(index - other) >= 5
+            and heights[min(index, other) : max(index, other)].min()
+            < heights[index] / 2
+            for other in peaks
+        ):
+            peaks.append(int(index))
+    if len(peaks) < 2:
+        return None
+    centres = edges[sorted(peaks)] + 0.05
+    nearest = np.abs(values[:, None] - centres).argmin(axis=1)
+    return [
+        {
+            "share": float(np.mean(nearest == level)),
+            "p50": float(np.median(values[nearest == level])),
+        }
+        for level in range(len(centres))
+    ]
+
+
+def _spans(record: dict[str, Any], stages: Sequence[str]) -> np.ndarray:
+    """Return (stages, frames, 2), the start and end of every stage in seconds."""
+    stamps = record["stamps"]
+    frames = len(stamps.get("decode", []))
+    for stage in stages:
+        seen = len(stamps.get(stage, []))
+        if seen != frames or not frames:
+            raise SystemExit(
+                f"The stage {stage} was seen {seen} times for {frames} frames; the "
+                "program and this script do not fit together."
+            )
+    return np.array([stamps[stage] for stage in stages])
+
+
+def _split(record: dict[str, Any], call_ms: np.ndarray) -> dict[str, np.ndarray]:
+    """Return the parts of the calls of the engine, and what the call has besides."""
+    if not record["split"]:
+        return {}
+    if len(record["split"]) != len(call_ms):
+        raise SystemExit("The calls of the engine and their marks differ in number.")
+    parts = np.array(record["split"]).T
+    columns = dict(zip(SPLIT, parts, strict=True))
+    columns["call_rest"] = call_ms - parts.sum(axis=0)
+    return columns
+
+
+def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
+    """Sum up what one run of the program noted.
+
+    Args:
+        record: Of `run_program`; `encode` is there if a video was written.
+        warmup: Frames at the start that are not counted, 1 or more.
+
+    Returns:
+        p50 and p95 of the stages and of the latency, throughput, the part of the
+        latency that no stage explains, and the times around the frames.
+    """
+    stages = [s for s in STAGES if s != "encode" or s in record["stamps"]]
+    spans = _spans(record, stages)
+    frames = spans.shape[1]
+    if frames <= warmup:
+        raise SystemExit(f"The video has {frames} frames, the warm-up {warmup}.")
+    durations = 1000 * (spans[..., 1] - spans[..., 0])
+    columns = dict(zip(stages, durations, strict=True))
+    columns |= _split(record, columns["inference"])
+    end = spans[-1, :, 1]
+    latency = 1000 * (end - spans[0, :, 0])
+    unexplained = (latency - durations.sum(axis=0))[warmup:]
+    window = float(end[-1] - end[warmup - 1])
+    measured = {name: values[warmup:] for name, values in columns.items()}
+    result = {
+        "frames": frames - warmup,
+        "stages": {name: _percentiles(v) for name, v in measured.items()},
+        "latency": _percentiles(latency[warmup:]),
+        "throughput_fps": (frames - warmup) / window,
+        "unexplained": {
+            "p50_ms": float(np.median(unexplained)),
+            "share": float(unexplained.mean() / latency[warmup:].mean()),
+        },
+        "run_fps": frames / (record["run"][1] - record["run"][0]),
+        "window": [float(end[warmup - 1]), float(end[-1])],
+        "frames_ms": {n: v.round(4).tolist() for n, v in columns.items()},
+    }
+    if "model" in measured:
+        result["levels"] = levels(measured["model"])
+        result["model_share"] = float(measured["model"].sum() / (1000 * window))
+    for name, key, factor in (("load", "load_s", 1), ("close", "close_ms", 1000)):
+        for start, stop in record["stamps"].get(name, []):
+            result[key] = factor * (stop - start)
+    if record["tracks"]:
+        result["tracks_a_frame"] = float(np.mean(record["tracks"][warmup:]))
+    return result
+
+
+def combine(trees: list[Any]) -> Any:
+    """Join the numbers of the rounds: the median and the range of each.
+
+    Dictionaries are joined key by key. A value that a round does not have is left
+    out of the median of that key.
+    """
+    found = [tree for tree in trees if tree is not None]
+    if not found:
+        return None
+    if isinstance(found[0], dict):
+        keys = dict.fromkeys(key for tree in found for key in tree)
+        return {key: combine([tree.get(key) for tree in found]) for key in keys}
+    values = np.array(found, float)
+    return {
+        "median": float(np.median(values)),
+        "min": float(values.min()),
+        "max": float(values.max()),
+        "rounds": len(found),
+    }
+
+
+def summary(rounds: list[dict[str, Any]]) -> dict[str, Any]:
+    """Join the rounds that nothing disturbed, or all of them if every one was."""
+    clean = [one for one in rounds if not one["disturbed"]] or rounds
+    skipped = ("frames_ms", "window", "stamps_ms", "levels")
+    results = [
+        {k: v for k, v in one["result"].items() if k not in skipped} for one in clean
+    ]
+    return {
+        "rounds_used": len(clean),
+        "rounds_disturbed": sum(bool(one["disturbed"]) for one in rounds),
+        **combine(results),
+        "resources": combine([one["resources"] for one in clean]),
+        "program_ms": combine([one["program_ms"] for one in clean]),
+    }
+
+
+def busy_processes(percent: float = 50) -> list[str]:
+    """Return the processes that use more than `percent` of a CPU over a second."""
+
+    def times() -> dict[int, float]:
+        found = {}
+        for entry in os.listdir("/proc"):
+            if entry.isdigit() and int(entry) != os.getpid():
+                with suppress(OSError):  # it ended
+                    found[int(entry)] = usage.cpu_seconds(entry)
+        return found
+
+    before, start = times(), time.perf_counter()
+    time.sleep(1)
+    after, seconds = times(), time.perf_counter() - start
+    busy = []
+    for pid, used in after.items():
+        share = 100 * (used - before.get(pid, used)) / seconds
+        if share > percent:
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+            busy.append(f"{name} ({pid}) {share:.0f}%")
+    return busy
+
+
+def host_cpu() -> float | None:
+    """Return the CPU use of the Windows machine around WSL; None elsewhere."""
+    if not POWERSHELL.exists():
+        return None
+    command = [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-Command", HOST_CPU]
+    done = subprocess.run(command, capture_output=True, text=True, cwd="/mnt/c")
+    text = done.stdout.strip()
+    return float(text) if text.isdigit() else None
+
+
+def busy_reasons(max_host_cpu: float) -> tuple[list[str], dict[str, Any]]:
+    """Return why the machine is not free, and what was seen."""
+    state = gpu_state()
+    reasons = []
+    if int(state["memory.used"]) > BUSY_MIB:
+        reasons.append(f"{state['memory.used']} MiB of GPU memory are in use")
+    reasons += busy_processes()
+    host = host_cpu()
+    if host is not None and host > max_host_cpu:
+        reasons.append(f"the CPUs of the Windows machine are {host:.0f}% busy")
+    return reasons, {**state, "host_cpu_percent": host}
+
+
+class Plan(NamedTuple):
+    """How the cases are run."""
+
+    rounds: int
+    warmup: int
+    max_host_cpu: float = 20  # percent of all CPUs, before and after a turn
+    max_other_cores: float = 1.0  # CPUs used by others during a turn
+    wait: float = 600  # seconds to wait for a free machine
+
+
+class Case(NamedTuple):
+    """One thing that is measured: an engine on a video, written or not."""
+
+    name: str
+    config: str  # its file
+    output: str | None  # the video it writes
+
+
+def wait_until_free(plan: Plan) -> dict[str, Any]:
+    """Wait until the machine is free; stop if it is not after `plan.wait` seconds."""
+    until = time.monotonic() + plan.wait
+    while True:
+        reasons, seen = busy_reasons(plan.max_host_cpu)
+        if not reasons:
+            return seen
+        if time.monotonic() > until:
+            raise SystemExit(f"The machine is not free: {'; '.join(reasons)}.")
+        print(f"waiting: {'; '.join(reasons)}", flush=True)
+        time.sleep(10)
+
+
+def child_command(config: str, record: Path, events: bool = True) -> list[str]:
+    command = [sys.executable, "-m", "scripts.bench_program", "--child"]
+    command += [config, str(record)]
+    return command if events else [*command, "--no-events"]
+
+
+def _program_ms(log: str) -> float:
+    """Return the number of the line that the program logs at its end."""
+    found = PROGRAM_LINE.search(log)
+    if not found:
+        raise SystemExit(f"The program did not finish:\n{log[-3000:]}")
+    return float(found.group(2))
+
+
+def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
+    """Run one case once and watch it."""
+    before = wait_until_free(plan)
+    record_path, log = folder / "record.json", folder / "log.txt"
+    watched = usage.watch(child_command(case.config, record_path), log)
+    if watched.returncode:
+        raise SystemExit(f"{case.name} failed:\n{log.read_text()[-3000:]}")
+    record = json.loads(record_path.read_text())
+    result = analyze(record, plan.warmup)
+    result["load_s"] = result.get("load_s", 0) + record["import_s"]
+    origin = record["run"][0]
+    result["stamps_ms"] = {
+        stage: [[round(1000 * (a - origin), 3), round(1000 * (b - origin), 3)]
+                for a, b in spans]
+        for stage, spans in record["stamps"].items()
+    }  # fmt: skip
+    start, end = result["window"]
+    before_mib = int(before["memory.used"])
+    resources = usage.summarize(watched, start, end, before_mib)
+    time.sleep(2)  # the counters of the machine still hold the turn
+    disturbed, after = busy_reasons(plan.max_host_cpu)
+    others = resources["run"]["other_cpu_cores"]
+    if others > plan.max_other_cores:
+        disturbed.append(f"others used {others:.1f} CPUs during the turn")
+    return {
+        "disturbed": disturbed,
+        "program_ms": _program_ms(log.read_text()),
+        "result": result,
+        "resources": resources,
+        "before": before,
+        "after": after,
+    }
+
+
+def measure(
+    names: Sequence[str], rounds: int, take: Callable[[str], dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Take turns; a disturbed turn is run again, and both are kept.
+
+    Args:
+        names: Of the things to measure, in the order of a round.
+        rounds: The number of rounds.
+        take: Measures the thing of a name once; "disturbed" of what it returns
+            says what else ran, if anything did.
+    """
+    measured: dict[str, list[dict[str, Any]]] = {name: [] for name in names}
+    for number in range(1, rounds + 1):
+        for name in names:
+            for _ in range(1 + RERUNS):
+                one = {"round": number, **take(name)}
+                measured[name].append(one)
+                print(_line(name, one), flush=True)
+                if not one["disturbed"]:
+                    break
+    return measured
+
+
+def _line(name: str, one: dict[str, Any]) -> str:
+    """Say in one line what a turn measured."""
+    text = f"round {one['round']} {name}: program {one['program_ms']:.1f} ms a frame"
+    if "result" in one:
+        result = one["result"]
+        text += (
+            f", latency p50 {result['latency']['p50']:.2f} ms, "
+            f"{result['throughput_fps']:.1f} frames a second, unexplained "
+            f"{100 * result['unexplained']['share']:.1f}%"
+        )
+    else:
+        text += f", process {one['process_s']:.2f} s"
+    if one["disturbed"]:
+        text += f"; DISTURBED: {'; '.join(one['disturbed'])}"
+    return text
+
+
+def same_videos(one: str, other: str) -> bool:
+    """Whether two videos have the same frames, and at least one."""
+    captures = cv2.VideoCapture(one), cv2.VideoCapture(other)
+    frames = 0
+    try:
+        while True:
+            (found, frame), (also, twin) = (capture.read() for capture in captures)
+            if found != also or (found and not np.array_equal(frame, twin)):
+                return False
+            if not found:
+                return frames > 0
+            frames += 1
+    finally:
+        for capture in captures:
+            capture.release()
+
+
+def _plain_run(command: list[str], log: Path) -> None:
+    with log.open("w") as output:
+        done = subprocess.run(command, stdout=output, stderr=output)
+    if done.returncode:
+        raise SystemExit(f"{command[1:]} failed:\n{log.read_text()[-3000:]}")
+
+
+def cost_turn(case: Case, plan: Plan, folder: Path, variant: str) -> dict[str, Any]:
+    """Run a case once as one of `VARIANTS`, after "program" has run at least once.
+
+    The video of "program" is kept, and the others are compared with it.
+    """
+    assert case.output is not None
+    wait_until_free(plan)
+    log = folder / "log.txt"
+    command = child_command(case.config, folder / "record.json", variant != "timers")
+    if variant == "program":
+        command = [sys.executable, str(ROOT / "inference.py")]
+        command += ["--infer_cfg", case.config]
+    start = time.perf_counter()
+    if variant == "sampled":
+        if usage.watch(command, log).returncode:
+            raise SystemExit(f"{case.name} failed:\n{log.read_text()[-3000:]}")
+    else:
+        _plain_run(command, log)
+    seconds = time.perf_counter() - start
+    program = folder / "program.mp4"
+    one: dict[str, Any] = {"program_ms": _program_ms(log.read_text())}
+    one["process_s"] = seconds
+    if variant == "program":
+        Path(case.output).replace(program)
+    else:
+        one["same_video"] = same_videos(str(program), case.output)
+    time.sleep(2)  # the counters of the machine still hold the turn
+    one["disturbed"], _ = busy_reasons(plan.max_host_cpu)
+    return one
+
+
+def measure_cost(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
+    """Compare the program as it is with the measured one, taking turns."""
+    take = partial(cost_turn, case, plan, folder)
+    measured = measure(VARIANTS, plan.rounds, take)
+    joined = {}
+    for name, ran in measured.items():
+        clean = [one for one in ran if not one["disturbed"]] or ran
+        joined[name] = combine(
+            [{k: one[k] for k in ("program_ms", "process_s")} for one in clean]
+        )
+    same = all(one.get("same_video", True) for ran in measured.values() for one in ran)
+    return {
+        "case": case.name,
+        "same_video": same,
+        "variants": joined,
+        "rounds": measured,
+    }
+
+
+def video_facts(path: str) -> dict[str, Any]:
+    """Return what the file of a video says about it."""
+    capture = cv2.VideoCapture(path)
+    code = int(capture.get(cv2.CAP_PROP_FOURCC))
+    facts: dict[str, Any] = {
+        "width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+        "height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        "fps": capture.get(cv2.CAP_PROP_FPS),
+        "frames": int(capture.get(cv2.CAP_PROP_FRAME_COUNT)),
+        "codec": "".join(chr((code >> 8 * i) & 255) for i in range(4)),
+    }
+    capture.release()
+    if facts["frames"] > 0 and facts["fps"] > 0:
+        seconds = facts["frames"] / facts["fps"]
+        facts["mbit_s"] = round(Path(path).stat().st_size * 8 / seconds / 1e6, 2)
+    return facts
+
+
+def make_cases(options: argparse.Namespace, folder: Path) -> list[Case]:
+    """Write the config file of every case."""
+    base = yaml.safe_load(options.infer_cfg.read_text())
+    saves = {"on": [True], "off": [False], "both": [True, False]}[options.save_video]
+    cases: list[Case] = []
+    for model, engine in options.run:
+        for video in options.video:
+            for save in saves:
+                name = f"{Path(engine).stem} {Path(video).stem} "
+                name += "written" if save else "not written"
+                number = len(cases)
+                output = str(folder / f"{number}.mp4")
+                config = {
+                    **base,
+                    "tracker": {**(base.get("tracker") or {}), "skip_frame": 0},
+                    "detector": {
+                        **base["detector"],
+                        "model": str(Path(model).resolve()),
+                        "engine": str(Path(engine).resolve()),
+                    },
+                    "input_video": str(Path(video).resolve()),
+                    "save_video": save,
+                    "save_video_path": output,
+                }
+                path = folder / f"{number}.yaml"
+                path.write_text(yaml.safe_dump(config))
+                cases.append(Case(name, str(path), output if save else None))
+    if len({case.name for case in cases}) != len(cases):
+        raise SystemExit("The engine files and the videos need different names.")
+    return cases
+
+
+def _cell(value: dict[str, float] | None, digits: int = 2) -> str:
+    if value is None:
+        return "-"
+    low, high = value["min"], value["max"]
+    return f"{value['median']:.{digits}f} ({low:.{digits}f}-{high:.{digits}f})"
+
+
+def _table(name: str, one: dict[str, Any]) -> str:
+    """Lay out the summary of one case."""
+    lines = [
+        f"== {name}: {one['rounds_used']} rounds, median (range)",
+        f"{'':18}{'p50 ms':>22}{'p95 ms':>22}",
+    ]
+    rows = {**one["stages"], "latency": one["latency"]}
+    for stage, value in rows.items():
+        lines.append(f"{stage:18}{_cell(value['p50']):>22}{_cell(value['p95']):>22}")
+    lines.append(f"throughput, frames a second: {_cell(one['throughput_fps'], 1)}")
+    share = one["unexplained"]["share"]["median"]
+    lines.append(
+        f"unexplained: p50 {_cell(one['unexplained']['p50_ms'])} ms, "
+        f"{100 * share:.1f}% of the mean latency"
+    )
+    window = one["resources"]["window"]
+    for key in ("ram_peak_mib", "cpu_mean_percent", "vram_peak_mib"):
+        lines.append(f"{key}: {_cell(window.get(key), 0)}")
+    lines.append(f"gpu_busy_mean_percent: {_cell(window.get('gpu_busy_mean_percent'))}")
+    return "\n".join(lines)
+
+
+def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--run",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("MODEL", "ENGINE"),
+        help="the definition file of a model and an engine of it; may be repeated",
+    )
+    parser.add_argument(
+        "--video", action="append", required=True, help="input; may be repeated"
+    )
+    parser.add_argument(
+        "--infer-cfg",
+        type=Path,
+        default=Path("inference.yaml"),
+        help="its tracker settings and score threshold are used",
+    )
+    parser.add_argument("--save-video", choices=("on", "off", "both"), default="both")
+    parser.add_argument("--rounds", type=int, default=5, help="turns of each case")
+    parser.add_argument("--warmup", type=int, default=100, help="frames not timed")
+    parser.add_argument(
+        "--max-host-cpu",
+        type=float,
+        default=Plan._field_defaults["max_host_cpu"],
+        help="on WSL: CPU use of Windows, in percent, above which the machine is busy",
+    )
+    parser.add_argument(
+        "--cost",
+        action="store_true",
+        help="compare the program as it is with the measured one, on the first case",
+    )
+    parser.add_argument("--output", type=Path, help="write the numbers to this JSON")
+    options = parser.parse_args(arguments)
+    if min(options.rounds, options.warmup) < 1:
+        parser.error("--rounds and --warmup need 1 or more")
+    if options.cost and options.save_video == "off":
+        parser.error("--cost compares the videos; --save-video off writes none")
+    return options
+
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    """Run the measurement with the arguments of the command line."""
+    options = _arguments(arguments)
+    plan = Plan(options.rounds, options.warmup, options.max_host_cpu)
+    report: dict[str, Any] = {
+        "python": platform.python_version(),
+        "opencv": cv2.__version__,
+        "videos": {Path(video).name: video_facts(video) for video in options.video},
+        "warmup": options.warmup,
+    }
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        cases = make_cases(options, folder)
+        report["gpu"] = gpu_state()
+        if options.cost:
+            written = next(case for case in cases if case.output)
+            report["cost"] = measure_cost(written, plan, folder)
+            print(json.dumps({**report["cost"], "rounds": None}, indent=2))
+        else:
+            by_name = {case.name: case for case in cases}
+            measured = measure(
+                list(by_name),
+                plan.rounds,
+                lambda name: take_turn(by_name[name], plan, folder),
+            )
+            report["cases"] = {
+                case: {"summary": summary(rounds), "rounds": rounds}
+                for case, rounds in measured.items()
+            }
+            for case, one in report["cases"].items():
+                print(_table(case, one["summary"]))
+    if options.output:
+        options.output.write_text(json.dumps(report))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--child"]:
+        child(sys.argv[2:])
+    else:
+        main()

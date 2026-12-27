@@ -259,6 +259,15 @@ A [closed pull request](https://github.com/taylanates24/object_detection_and_tra
 
 The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
+`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the call of the engine into the copy to the GPU, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the latency that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
+
+```bash
+python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
+    --video video.mp4 --rounds 5 --output result.json
+```
+
+With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
+
 ## Project structure
 
 ```
@@ -272,7 +281,7 @@ inference.py           the program: detect, track and draw frame by frame
 config.py, video.py, drawing.py    its config file, its video files and its drawing
 config_checks.py       the checks of the keys and values of a YAML file
 inference.yaml         settings of the tracker, the detector and the video
-scripts/               speed measurement of the tracker part and of the engines
+scripts/               speed measurement of the tracker part, of the engines and of the program
 docs/                  the measured state of the first version
 ```
 
