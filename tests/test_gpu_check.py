@@ -49,6 +49,15 @@ if os.environ.get("FAKE_CONVERSION") == "fail":
 open(sys.argv[sys.argv.index("--output") + 1], "w").write("fp16")
 """
 
+# The NVRTC compiler, which the script loads to see that it is there.
+FAKE_PATHFINDER = """
+import os
+
+def load_nvidia_dynamic_lib(name):
+    if name != "nvrtc" or os.environ.get("FAKE_NVRTC") == "missing":
+        raise RuntimeError(f"no {name}")
+"""
+
 FAKE_GPU_TESTS = """
 import os, time
 import pytest
@@ -141,6 +150,8 @@ class Project:
             program.chmod(0o755)
         _write(packages, {f"{name}.py": "" for name in PACKAGES})
         _write(packages, {"cuda/__init__.py": "", "cuda/bindings/__init__.py": ""})
+        _write(packages, {"cuda/core/__init__.py": ""})
+        _write(packages, {"cuda/pathfinder/__init__.py": FAKE_PATHFINDER})
         _write(folder, {"model.onnx": "", "yolox.onnx": "", "images/a.jpg": ""})
         clean = {
             key: value
@@ -304,6 +315,10 @@ def test_a_dirty_tree_is_refused(project: Project) -> None:
 )
 def test_a_busy_gpu_is_refused(project: Project, changes: dict, reason: str) -> None:
     _refused(project.run(**changes), reason)
+
+
+def test_a_missing_compiler_of_the_kernel_is_refused(project: Project) -> None:
+    _refused(project.run(FAKE_NVRTC="missing"), "lacks a package")
 
 
 def test_a_lock_file_stops_the_run(project: Project) -> None:

@@ -29,7 +29,10 @@ source = ["."]
 omit = [
     "tests/*",
     "scripts/*",
-    "detection/trt_engine.py",  # needs a CUDA device; tests/test_trt_engine.py
+    # these need a CUDA device; tests/test_trt_engine.py, tests/test_cuda_preprocess.py
+    "detection/trt_engine.py",
+    "detection/cuda_preprocess.py",
+    "detection/cuda_status.py",
 ]
 
 # The threshold covers the tracker core, the detector and the program.
