@@ -171,6 +171,8 @@ python -m scripts.bench_detector --run models/yolox_x.yaml fp32.engine \
     --run models/yolox_x.yaml fp16.engine --images folder --output result.json
 ```
 
+With `--model-only` the model alone is timed: one picture stays on the GPU and the engine is run on it back to back, without the copies and without work on the CPU between the runs. Non maximum suppression is timed on its own, on the outputs for real pictures, and added to give the time of a frame. In both modes the GPU clock is sampled while frames are timed.
+
 ## How it works
 
 The papers and repositories behind this code are listed under [Credits](#credits).

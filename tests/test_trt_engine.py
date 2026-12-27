@@ -112,6 +112,24 @@ def test_the_command_builds_an_engine_that_computes_the_model(tmp_path: Path) ->
     np.testing.assert_array_equal(scores, (images + 1).reshape(1, 12, 4))
 
 
+def test_the_parts_of_a_call_give_what_the_call_gives(tmp_path: Path) -> None:
+    engine = _engine(_small_model(tmp_path / "small.onnx"), tmp_path)
+    images = np.random.default_rng(0).random(SHAPE, np.float32)
+    boxes, scores = engine(images + 1)
+
+    # an array that is not contiguous is copied before it goes to the GPU
+    engine.send(np.asfortranarray(images + 1))
+    for _ in range(3):  # the input stays on the GPU
+        engine.submit()
+        engine.wait()
+    found = engine.read()
+
+    np.testing.assert_array_equal(found[0], boxes)
+    np.testing.assert_array_equal(found[1], scores)
+    with pytest.raises(ValueError, match="takes images of shape"):
+        engine.send(np.zeros((1, 3, 8, 2), np.float32))
+
+
 def test_images_of_another_shape_are_refused(tmp_path: Path) -> None:
     engine = _engine(_small_model(tmp_path / "small.onnx"), tmp_path)
 

@@ -89,12 +89,47 @@ class TrtEngine:
 
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return `boxes` (1, n, 4) and `scores` (1, n, classes) for `images`."""
+        images = self._as_input(images)  # kept until the stream has read it
+        self._copy_in(images)
+        self.submit()
+        boxes, scores = (self._read(name) for name in OUTPUTS)
+        self.wait()
+        return boxes, scores
+
+    # The parts of a call, each on its own, so that a run of the engine can be timed
+    # without the copies.
+
+    def send(self, images: np.ndarray) -> None:
+        """Copy `images` into the input on the GPU and wait until they are there."""
+        images = self._as_input(images)
+        self._copy_in(images)
+        self.wait()
+
+    def submit(self) -> None:
+        """Queue one run of the engine on what its input holds; do not wait."""
+        if not self._context.execute_async_v3(int(self._stream)):
+            raise RuntimeError("TensorRT could not run the engine.")
+
+    def wait(self) -> None:
+        """Wait until the GPU has done everything that was queued."""
+        _checked(cuda.cudaStreamSynchronize(self._stream))
+
+    def read(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return `boxes` and `scores` as the last run of the engine left them."""
+        boxes, scores = (self._read(name) for name in OUTPUTS)
+        self.wait()
+        return boxes, scores
+
+    def _as_input(self, images: np.ndarray) -> np.ndarray:
+        """Return `images` as one block of memory of the type the engine takes."""
         if images.shape != self.input_shape:
             raise ValueError(
                 f"The engine takes images of shape {self.input_shape}, not "
                 f"{images.shape}."
             )
-        images = np.ascontiguousarray(images, self._types[INPUT])
+        return np.ascontiguousarray(images, self._types[INPUT])
+
+    def _copy_in(self, images: np.ndarray) -> None:
         _checked(
             cuda.cudaMemcpyAsync(
                 self._buffers[INPUT],
@@ -104,11 +139,6 @@ class TrtEngine:
                 self._stream,
             )
         )
-        if not self._context.execute_async_v3(int(self._stream)):
-            raise RuntimeError("TensorRT could not run the engine.")
-        boxes, scores = (self._read(name) for name in OUTPUTS)
-        _checked(cuda.cudaStreamSynchronize(self._stream))
-        return boxes, scores
 
     def _read(self, name: str) -> np.ndarray:
         """Return a new array that the output is copied into on the stream."""
