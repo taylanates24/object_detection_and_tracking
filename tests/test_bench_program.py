@@ -6,6 +6,7 @@ model, with an engine that has the parts of `TrtEngine` and finds one car.
 
 import json
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -14,25 +15,39 @@ import numpy as np
 import pytest
 import yaml
 
+import detection
 import inference
 import video
 from config import read_config
+from detection import resample
+from detection.cuda_detector import CudaDetector
 from detection.detector import ModelDetector
 from detection.model import ModelSpec
+from detection.preprocess import Scale, preprocess
 from scripts import bench_program, usage
 
 MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
+PILLOW_MODEL = ModelSpec(("car",), 32, 64, "stretch", None, "rgb", 255, None, "pil")
 SIZE = (128, 64)  # width, height
 FRAMES = 6
 GPU_ROW = "900, 50, 2505, 11201, 200.5, 60"
 STAGES = bench_program.STAGES
 
 
+# what the parts of the engine and of the preprocessor did, and where marks were put
+done: list[str] = []
+
+
 class Engine:
     """The parts that `TrtEngine` makes a call of; it finds one car."""
 
+    input_shape = (1, 3, 32, 64)
+    input_type = np.dtype(np.float32)
+    classes = 1
+    input_address = 1234
+
     def __init__(self, path: str = "") -> None:
-        self._stream = "stream"
+        self._stream = self.stream = "stream"
 
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         self._copy_in(images)
@@ -41,32 +56,72 @@ class Engine:
         self.wait()
         return boxes, scores
 
+    def read(self) -> tuple[np.ndarray, np.ndarray]:
+        boxes, scores = self._read("boxes"), self._read("scores")
+        self.wait()
+        return boxes, scores
+
     def _copy_in(self, images: np.ndarray) -> None:
-        pass
+        done.append("copy_in")
 
     def submit(self) -> None:
-        pass
+        done.append("run")
 
     def wait(self) -> None:
-        pass
+        done.append("wait")
 
     def _read(self, name: str) -> np.ndarray:
         found = {"boxes": [[[4, 4, 40, 28]]], "scores": [[[0.9]]]}
         return np.array(found[name], np.float32)
 
 
+class Preprocessor:
+    """The parts of `CudaPreprocessor` that are timed."""
+
+    def __init__(self, model: ModelSpec, stream: Any, destination: int) -> None:
+        self._model = model
+
+    def submit(self, image: np.ndarray) -> Scale:
+        self._send(None)
+        self._launch(None)
+        height, width = image.shape[:2]
+        return Scale(self._model.width / width, self._model.height / height)
+
+    def _send(self, size: None) -> None:
+        done.append("send")
+
+    def _launch(self, size: None) -> None:
+        done.append("kernel")
+
+
 class Marks:
-    """Remembers the points that were marked; every call splits into 1, 2, 0.5 ms."""
+    """Notes the points in `done`; the work between them takes fixed times."""
 
     def __init__(self) -> None:
-        self.marked: list[int] = []
+        self._queued = 0
 
-    def record(self, index: int, stream: Any) -> None:
+    def record(self, stream: Any) -> None:
         assert stream == "stream"
-        self.marked.append(index)
+        done.append("mark")
+        self._queued += 1
 
     def split(self) -> list[float]:
-        return [1.0, 2.0, 0.5]
+        points, self._queued = self._queued, 0
+        return {4: [1.0, 2.0, 0.5], 5: [1.0, 0.25, 2.0, 0.5]}[points]
+
+
+# the order of the marks and of the work of one frame
+ON_CPU = ["mark", "copy_in", "mark", "run", "mark", "mark", "wait"]
+ON_GPU = ["mark", "send", "mark", "kernel", "mark", "run", "mark", "mark", "wait"]
+
+
+def _cuda_modules(monkeypatch: pytest.MonkeyPatch, **modules: Any) -> None:
+    """Stand in for modules of `detection` that need a GPU."""
+    for name, contents in modules.items():
+        stub = types.ModuleType(f"detection.{name}")
+        vars(stub).update(contents)
+        monkeypatch.setitem(sys.modules, f"detection.{name}", stub)
+        monkeypatch.setattr(detection, name, stub, raising=False)
 
 
 def _make_video(path: Path, shade: int = 0) -> None:
@@ -95,7 +150,8 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     _make_video(tmp_path / "in.mp4")
     marks = Marks()
 
-    def run(save: bool = True) -> tuple[dict[str, Any], Marks]:
+    def run(save: bool = True) -> dict[str, Any]:
+        done.clear()
         recorder = bench_program.Recorder()
         engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
         monkeypatch.setattr(
@@ -104,7 +160,7 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             lambda section: ModelDetector(MODEL, engine("m"), section.score_thr),
         )
         config = _config(tmp_path, "measured.mp4", save)
-        return bench_program.run_program(config, recorder), marks
+        return bench_program.run_program(config, recorder)
 
     return run
 
@@ -113,7 +169,7 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_every_frame_is_in_every_stage_once_and_in_order(
     measured: Any, save: bool
 ) -> None:
-    record, marks = measured(save)
+    record = measured(save)
 
     stages = STAGES if save else STAGES[:-1]
     stamps = record["stamps"]
@@ -122,10 +178,76 @@ def test_every_frame_is_in_every_stage_once_and_in_order(
     for number in range(FRAMES):
         times = [time for stage in stages for time in stamps[stage][number]]
         assert times == sorted(times)
-    assert marks.marked == [0, 1, 2, 3] * FRAMES
+    assert done == ON_CPU * FRAMES
     assert record["split"] == [[1.0, 2.0, 0.5]] * FRAMES
     assert record["tracks"] == [0] + [1] * (FRAMES - 1)  # confirmed on its second frame
     assert bench_program.analyze(record, warmup=2)["frames"] == FRAMES - 2
+
+
+def test_an_input_made_on_the_gpu_is_in_the_same_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_video(tmp_path / "in.mp4")
+    recorder = bench_program.Recorder()
+    marks = Marks()
+    engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
+    preprocessor = bench_program.timed_preprocessor(
+        Preprocessor, recorder, lambda: marks
+    )
+    _cuda_modules(monkeypatch, cuda_preprocess={"CudaPreprocessor": preprocessor})
+    monkeypatch.setattr(
+        inference,
+        "load_detector",
+        lambda section: CudaDetector(PILLOW_MODEL, engine("m"), section.score_thr),
+    )
+    done.clear()
+
+    record = bench_program.run_program(_config(tmp_path, "measured.mp4"), recorder)
+
+    assert done == ON_GPU * FRAMES
+    assert record["split"] == [[1.0, 0.25, 2.0, 0.5]] * FRAMES
+    stamps = record["stamps"]
+    assert [len(stamps[stage]) for stage in STAGES] == [FRAMES] * len(STAGES)
+    for number in range(FRAMES):
+        times = [time for stage in STAGES for time in stamps[stage][number]]
+        assert times == sorted(times)
+    result = bench_program.analyze(record, warmup=2)
+    assert result["stages"]["kernel"]["p50"] == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    ("flags", "work"),
+    [
+        ([], ["send", "kernel", "run", "wait"]),
+        (["--cpu-preprocess"], ["copy_in", "run", "wait"]),
+    ],
+)
+def test_a_turn_runs_the_program_with_its_input_on_the_gpu_or_the_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list, work: list
+) -> None:
+    _make_video(tmp_path / "in.mp4")
+    model = {**PILLOW_MODEL._asdict(), "classes": ["car"]}
+    (tmp_path / "m.yaml").write_text(yaml.safe_dump(model))
+    config = Path(_config(tmp_path, "out.mp4"))
+    values = yaml.safe_load(config.read_text())
+    values["detector"]["model"] = str(tmp_path / "m.yaml")
+    config.write_text(yaml.safe_dump(values))
+    _cuda_modules(
+        monkeypatch,
+        trt_engine={"TrtEngine": Engine},
+        cuda_preprocess={"CudaPreprocessor": Preprocessor},
+    )
+    monkeypatch.setattr(resample, "runs_on_gpu", resample.runs_on_gpu)
+    done.clear()
+
+    bench_program.child(
+        [str(config), str(tmp_path / "record.json"), "--no-events", *flags]
+    )
+
+    assert done == work * FRAMES
+    record = json.loads((tmp_path / "record.json").read_text())
+    assert len(record["stamps"]["preprocess"]) == FRAMES
+    assert record["split"] == []
 
 
 def test_the_measured_program_writes_what_the_program_writes(
@@ -180,6 +302,19 @@ def _record() -> dict[str, Any]:
     return {"run": [0, 2], "stamps": stamps, "split": split, "tracks": [0, 2, 3, 4]}
 
 
+def test_the_parts_of_an_input_made_on_the_gpu() -> None:
+    record = {**_record(), "split": [[1.0, 0.5, 6.0, 1.0]] * 4}
+
+    stages = bench_program.analyze(record, warmup=1)["stages"]
+
+    assert stages["copy_to_gpu"]["p50"] == pytest.approx(1)
+    assert stages["kernel"]["p50"] == pytest.approx(0.5)
+    assert stages["model"]["p50"] == pytest.approx(6)
+    assert stages["copy_from_gpu"]["p50"] == pytest.approx(1)
+    assert stages["call_rest"]["p50"] == pytest.approx(5.5)  # of 4 + 10 ms
+    assert stages["detect"]["p50"] == pytest.approx(15)  # 4 + 10 + 1
+
+
 def test_latency_throughput_and_the_unexplained_rest() -> None:
     result = bench_program.analyze(_record(), warmup=1)
 
@@ -190,6 +325,7 @@ def test_latency_throughput_and_the_unexplained_rest() -> None:
     assert result["stages"]["inference"]["p50"] == pytest.approx(10)
     assert result["stages"]["model"]["p50"] == pytest.approx(6)
     assert result["stages"]["call_rest"]["p50"] == pytest.approx(1)
+    assert result["stages"]["detect"]["p50"] == pytest.approx(15)  # 4 + 10 + 1
     assert result["model_share"] == pytest.approx(0.6)
     assert result["load_s"] == pytest.approx(0.5)
     assert result["close_ms"] == pytest.approx(4)
@@ -290,6 +426,28 @@ def test_every_case_gets_a_config_that_the_program_accepts(tmp_path: Path) -> No
     assert written.detector.engine == str(Path("a.engine").resolve())
 
 
+def test_every_case_can_take_turns_with_its_input_made_on_the_cpu(
+    tmp_path: Path,
+) -> None:
+    options = bench_program._arguments(
+        ["--run", "models/dfine_s.yaml", "a.engine", "--video", "v.mp4"]
+        + ["--compare-cpu"]
+    )
+
+    cases = bench_program.make_cases(options, tmp_path)
+
+    assert [(case.name, case.cpu) for case in cases] == [
+        ("a v written", False),
+        ("a v written, CPU input", True),
+        ("a v not written", False),
+        ("a v not written, CPU input", True),
+    ]
+    assert cases[0].config == cases[1].config  # the same program on the same files
+    record = tmp_path / "r.json"
+    assert "--cpu-preprocess" not in bench_program.child_command(cases[0], record)
+    assert "--cpu-preprocess" in bench_program.child_command(cases[1], record)
+
+
 def test_the_command_runs_the_turns_and_writes_the_numbers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -354,3 +512,36 @@ def test_an_engine_that_is_marked_gives_what_the_engine_gives(tmp_path: Path) ->
     (split,) = recorder.split
     assert len(split) == 3 and min(split) >= 0
     assert len(recorder.stamps["inference"]) == 1
+
+
+@pytest.mark.gpu
+def test_an_input_made_on_the_gpu_is_timed_on_the_stream_of_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("tensorrt")
+    pytest.importorskip("onnxruntime")
+    from detection import cuda_preprocess
+    from tests import test_trt_engine as trt  # builds a small model and its engine
+
+    path = str(tmp_path / "small.engine")
+    trt.build_engine.build_engine(trt._small_model(tmp_path / "small.onnx"), path)
+    recorder = bench_program.Recorder()
+    marks = bench_program.CudaMarks()
+    engine_class = bench_program.timed_engine(trt.TrtEngine, recorder, lambda: marks)
+    preprocessor = bench_program.timed_preprocessor(
+        cuda_preprocess.CudaPreprocessor, recorder, lambda: marks
+    )
+    monkeypatch.setattr(cuda_preprocess, "CudaPreprocessor", preprocessor)
+    model = ModelSpec(("a",) * 4, 2, 8, "stretch", None, "bgr", 1, None, "pil")
+    detector = CudaDetector(model, engine_class(path), 0.4)
+    image = np.random.default_rng(0).integers(0, 256, (6, 24, 3), np.uint8)
+    expected = trt.TrtEngine(path)(preprocess(image, model)[0])
+
+    for _ in range(2):  # the marks are used again
+        found = detector._run_model(image)[:2]
+        for one, other in zip(expected, found, strict=True):
+            np.testing.assert_array_equal(one, other)
+
+    assert [len(split) for split in recorder.split] == [4, 4]
+    assert min(map(min, recorder.split)) >= 0
+    assert len(recorder.stamps["preprocess"]) == len(recorder.stamps["inference"]) == 2

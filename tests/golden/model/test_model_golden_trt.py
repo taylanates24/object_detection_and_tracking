@@ -9,6 +9,10 @@ Its detections on the pictures are recorded; those on the frames of the sequence
 computed here, as only its tracks are recorded, and tracks change with small
 differences in score.
 
+The detector is the one that the program makes, which prepares the input of D-FINE on
+the GPU. Its detections and tracks must be exactly those of the same engine with the
+input prepared on the CPU.
+
 `SORT_GOLDEN_MODEL` names the model file and `SORT_GOLDEN_MODEL_FP16` its FP16
 copy, made with `export.to_fp16`. Needs the packages of requirements-export.txt and
 requirements-tensorrt.txt.
@@ -16,7 +20,9 @@ requirements-tensorrt.txt.
 
 import os
 from pathlib import Path
+from typing import NamedTuple
 
+import numpy as np
 import pytest
 
 pytest.importorskip("tensorrt")
@@ -24,6 +30,9 @@ pytest.importorskip("onnxruntime")
 
 from cuda.bindings import runtime as cuda  # noqa: E402
 
+import inference  # noqa: E402
+from config import DetectorConfig  # noqa: E402
+from detection.cuda_detector import CudaDetector  # noqa: E402
 from detection.detector import ModelDetector  # noqa: E402
 from detection.model import read_model  # noqa: E402
 from detection.trt_engine import TrtEngine  # noqa: E402
@@ -54,20 +63,29 @@ def _a_gpu() -> None:
         pytest.skip("no CUDA device")
 
 
+class Engines(NamedTuple):
+    """One engine file of the model in two detectors."""
+
+    program: inference.Detector  # as the program makes it
+    cpu: ModelDetector  # the input is made on the CPU
+    least: float  # the part of the objects that it must find
+
+
 @pytest.fixture(scope="module", params=list(LEAST))
 def engine(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> tuple[ModelDetector, float]:
-    """A detector with an engine of the model, and the part it must find."""
+) -> Engines:
     path = _named(request.param)
     if request.param == harness.MODEL_VARIABLE:
         harness.check_model(path)
     built: Path = tmp_path_factory.mktemp("engine") / "model.engine"
     build_engine.build_engine(path, str(built))
+    section = DetectorConfig(str(harness.MODEL_FILE), str(built), harness.SCORE_THR)
+    program = inference.load_detector(section)
     model = read_model(str(harness.MODEL_FILE))
-    detector = ModelDetector(model, TrtEngine(str(built)), harness.SCORE_THR)
+    cpu = ModelDetector(model, TrtEngine(str(built)), harness.SCORE_THR)
     built.unlink()  # loaded already
-    return detector, LEAST[request.param]
+    return Engines(program, cpu, LEAST[request.param])
 
 
 @pytest.fixture(scope="module")
@@ -83,20 +101,40 @@ def _check(what: str, expected: Record, actual: Record, least: float) -> None:
     assert matched >= least * total
 
 
-def test_engine_finds_the_objects_of_the_pictures(
-    engine: tuple[ModelDetector, float],
-) -> None:
-    detector, least = engine
+def test_engine_finds_the_objects_of_the_pictures(engine: Engines) -> None:
     found = {
-        name: harness.record_picture(detector, name) for name in harness.picture_names()
+        name: harness.record_picture(engine.program, name)
+        for name in harness.picture_names()
     }
 
-    _check("pictures", read_record(PICTURES_CSV), found, least)
+    _check("pictures", read_record(PICTURES_CSV), found, engine.least)
 
 
 def test_engine_finds_the_objects_of_the_sequence(
-    engine: tuple[ModelDetector, float], cpu_frames: Record
+    engine: Engines, cpu_frames: Record
 ) -> None:
-    detector, least = engine
+    found = harness.record_frames(engine.program)
 
-    _check("sequence", cpu_frames, harness.record_frames(detector), least)
+    _check("sequence", cpu_frames, found, engine.least)
+
+
+def _same(one: Record, other: Record) -> None:
+    """Fail unless the two records are the same, number by number."""
+    assert one.keys() == other.keys()
+    for where in one:
+        for expected, found in zip(one[where], other[where], strict=True):
+            np.testing.assert_array_equal(expected, found, err_msg=where)
+
+
+def test_the_input_of_the_gpu_gives_what_the_input_of_the_cpu_gives(
+    engine: Engines,
+) -> None:
+    assert isinstance(engine.program, CudaDetector)
+
+    for name in harness.picture_names():
+        _same(
+            {name: harness.record_picture(engine.cpu, name)},
+            {name: harness.record_picture(engine.program, name)},
+        )
+    _same(harness.record_frames(engine.cpu), harness.record_frames(engine.program))
+    _same(harness.record_sequence(engine.cpu), harness.record_sequence(engine.program))

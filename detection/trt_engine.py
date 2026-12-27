@@ -81,6 +81,23 @@ class TrtEngine:
         """The number of scores that the engine gives for a box."""
         return self._shapes["scores"][-1]
 
+    @property
+    def input_type(self) -> np.dtype:
+        """The type of `images` that the engine takes."""
+        return self._types[INPUT]
+
+    # For work on the GPU that writes the input itself, on the stream of the engine.
+
+    @property
+    def stream(self) -> int:
+        """The `cudaStream_t` on which the engine runs; it lives as long as this."""
+        return int(self._stream)
+
+    @property
+    def input_address(self) -> int:
+        """The GPU memory of `images`: what is there is what `submit` runs on."""
+        return int(self._buffers[INPUT])
+
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return `boxes` (1, n, 4) and `scores` (1, n, classes) for `images`."""
         images = self._as_input(images)  # kept until the stream has read it
