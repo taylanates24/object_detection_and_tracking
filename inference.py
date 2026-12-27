@@ -30,14 +30,21 @@ class Detector(Protocol):
 
 def load_detector(config: DetectorConfig) -> Detector:
     """Load the model of the `detector` section; only this needs its packages."""
-    from detector import MmdetDetector
+    from detection.detector import ModelDetector
+    from detection.model import read_model
 
-    detector: Detector = MmdetDetector(
-        checkpoint_path=config.checkpoint_path,
-        model_config_path=config.config,
-        score_thr=config.score_thr,
-    )
-    return detector
+    model = read_model(config.model)
+    from detection.trt_engine import TrtEngine  # needs TensorRT and a GPU
+
+    engine = TrtEngine(config.engine)
+    expected = (1, 3, model.height, model.width)
+    if engine.input_shape != expected or engine.classes != len(model.classes):
+        raise SystemExit(
+            f"{config.engine} takes images of shape {engine.input_shape} and gives "
+            f"{engine.classes} scores for a box; {config.model} says {expected} and "
+            f"{len(model.classes)} classes."
+        )
+    return ModelDetector(model, engine, config.score_thr)
 
 
 def process_frame(

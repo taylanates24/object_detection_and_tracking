@@ -89,7 +89,7 @@ def _write_config(
     config = folder / "config.yaml"
     config.write_text(
         f"tracker: {{{tracker}}}\n"
-        "detector: {checkpoint_path: model.pth, config: model.py, score_thr: 0.4}\n"
+        "detector: {model: model.yaml, engine: model.engine, score_thr: 0.4}\n"
         + yaml.safe_dump(values)
     )
     return str(config)
@@ -214,28 +214,72 @@ def test_the_video_written_up_to_an_error_can_be_read(
     ]
 
 
-def test_the_model_gets_the_detector_section(monkeypatch: pytest.MonkeyPatch) -> None:
-    stub = types.ModuleType("detector")
-    stub.MmdetDetector = lambda **settings: settings
-    monkeypatch.setitem(sys.modules, "detector", stub)
+def _stub_engine(
+    monkeypatch: pytest.MonkeyPatch, input_shape: tuple, classes: int
+) -> list[str]:
+    """Stand in for TensorRT; return the engine files that were asked for."""
+    asked: list[str] = []
 
-    loaded = inference.load_detector(DetectorConfig("model.pth", "model.py", 0.25))
+    class Engine:
+        def __init__(self, path: str) -> None:
+            asked.append(path)
+            self.input_shape = input_shape
+            self.classes = classes
 
-    assert loaded == {
-        "checkpoint_path": "model.pth",
-        "model_config_path": "model.py",
-        "score_thr": 0.25,
-    }
+        def __call__(self, images: np.ndarray) -> tuple:
+            boxes = np.array([[[0, 0, 10, 10], [20, 20, 30, 30]]], np.float32)
+            return boxes, np.array([[[0.3, 0.1], [0.1, 0.2]]], np.float32)
+
+    stub = types.ModuleType("detection.trt_engine")
+    stub.TrtEngine = Engine
+    monkeypatch.setitem(sys.modules, "detection.trt_engine", stub)
+    return asked
 
 
-def test_the_command_line_names_the_config_file(tmp_path: Path) -> None:
+def _detector_section(folder: Path, score_thr: float = 0.25) -> DetectorConfig:
+    """A model of two classes with an input 32 high and 64 wide."""
+    model = folder / "model.yaml"
+    values = dict(classes=["bus", "car"], height=32, width=64, resize="stretch")
+    values.update(pad_value=None, channels="bgr", divide_by=1, nms_iou=None)
+    model.write_text(yaml.safe_dump(values))
+    return DetectorConfig(str(model), "model.engine", score_thr)
+
+
+def test_the_detector_section_makes_the_detector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _stub_engine(monkeypatch, (1, 3, 32, 64), 2)
+
+    detector = inference.load_detector(_detector_section(tmp_path))
+
+    assert asked == ["model.engine"]
+    assert detector.class_names == ("bus", "car")
+    found = detector.detect(np.zeros((32, 64, 3), np.uint8))
+    assert found.scores.tolist() == pytest.approx([0.3])  # 0.2 is under score_thr
+
+
+@pytest.mark.parametrize("shape, classes", [((1, 3, 64, 32), 2), ((1, 3, 32, 64), 3)])
+def test_an_engine_of_another_model_stops_the_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: tuple, classes: int
+) -> None:
+    _stub_engine(monkeypatch, shape, classes)
+    section = _detector_section(tmp_path)
+
+    with pytest.raises(SystemExit, match="model.engine takes images of shape"):
+        inference.load_detector(section)
+
+
+def test_the_command_line_names_the_config_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """There is no input video, so the program stops before it loads the model."""
     config = _write_config(tmp_path)
+    monkeypatch.delitem(sys.modules, "detection.trt_engine", raising=False)
 
     with pytest.raises(SystemExit, match="in.mp4: cannot be opened"):
         inference.main(["--infer_cfg", config])
 
-    assert "detector" not in sys.modules
+    assert "detection.trt_engine" not in sys.modules
 
 
 def _stops_before_the_model(folder: Path, message: str, **files: str) -> None:

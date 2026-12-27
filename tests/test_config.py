@@ -11,7 +11,7 @@ from tracking import TrackerConfig
 
 FILE = {
     "tracker": {"max_age": 2},
-    "detector": {"checkpoint_path": "model.pth", "config": "m.py", "score_thr": 0.5},
+    "detector": {"model": "m.yaml", "engine": "m.engine", "score_thr": 0.5},
     "input_video": "in.mp4",
     "save_video": True,
     "save_video_path": "out.mp4",
@@ -29,7 +29,7 @@ def test_the_whole_file_becomes_one_value(tmp_path: Path) -> None:
 
     assert config == Config(
         tracking=Settings(TrackerConfig(max_age=2), 0.1, 0),
-        detector=DetectorConfig("model.pth", "m.py", 0.5),
+        detector=DetectorConfig("m.yaml", "m.engine", 0.5),
         input_video="in.mp4",
         output_video="out.mp4",
     )
@@ -203,8 +203,8 @@ def test_a_value_of_the_wrong_kind_is_refused(
         ("score_thr", 1.5, "a number from 0 to 1"),
         ("score_thr", -0.1, "a number from 0 to 1"),
         ("score_thr", True, "a number from 0 to 1"),
-        ("checkpoint_path", None, "a path"),
-        ("config", ["a.py"], "a path"),
+        ("model", None, "a path"),
+        ("engine", ["a.engine"], "a path"),
     ],
 )
 def test_a_detector_value_of_the_wrong_kind_is_refused(
@@ -215,6 +215,19 @@ def test_a_detector_value_of_the_wrong_kind_is_refused(
     message = _refused(tmp_path, values)
 
     assert message == f"detector key {key} is {value!r}; it must be {expected}."
+
+
+@pytest.mark.parametrize("key", ["checkpoint_path", "config"])
+def test_a_config_of_the_mmdetection_detector_is_refused(
+    tmp_path: Path, key: str
+) -> None:
+    values = {**FILE, "detector": {key: "a.pth", "score_thr": 0.4}}
+
+    message = _refused(tmp_path, values)
+
+    assert message.startswith("this is a config of the mmdetection detector.")
+    assert "model names the definition file" in message
+    assert "engine the file that export.build_engine builds" in message
 
 
 @pytest.mark.parametrize("section", ["tracker", "detector"])
