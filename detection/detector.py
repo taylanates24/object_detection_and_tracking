@@ -5,7 +5,7 @@ from typing import Protocol
 import numpy as np
 
 from detection.model import ModelSpec
-from detection.postprocess import postprocess
+from detection.postprocess import Selection, postprocess
 from detection.preprocess import preprocess
 from tracking import Detections
 
@@ -24,18 +24,26 @@ class Engine(Protocol):
 class ModelDetector:
     """Finds the objects in an image; a `Detector` of the program."""
 
-    def __init__(self, model: ModelSpec, engine: Engine, score_thr: float) -> None:
+    def __init__(
+        self,
+        model: ModelSpec,
+        engine: Engine,
+        score_thr: float,
+        several_classes: bool = False,
+    ) -> None:
         """Make a detector of a model.
 
         Args:
             model: What the definition file of the model says.
             engine: Runs the model.
-            score_thr: A box needs a best score above this.
+            score_thr: A detection needs a score above this.
+            several_classes: A box may be a detection of every class whose score is
+                above the threshold, not of its best one only.
         """
         self.class_names = model.classes
         self._model = model
         self._engine = engine
-        self._score_thr = score_thr
+        self._selection = Selection(score_thr, model.nms_iou, several_classes)
 
     def detect(self, image: np.ndarray) -> Detections:
         """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
@@ -46,6 +54,4 @@ class ModelDetector:
                 f"The model gives {scores.shape[-1]} scores for a box and its "
                 f"definition file names {len(self.class_names)} classes."
             )
-        return postprocess(
-            boxes[0], scores[0], scale, self._score_thr, self._model.nms_iou
-        )
+        return postprocess(boxes[0], scores[0], scale, self._selection)

@@ -2,4 +2,5 @@
 numpy==2.5.5
 scipy==1.18.1
 opencv-python-headless==5.1.0.95
+pillow==13.0.0
 PyYAML==6.0.5

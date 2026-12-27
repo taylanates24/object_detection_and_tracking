@@ -2,12 +2,13 @@
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from detection.model import ModelSpec
 from detection.preprocess import preprocess
 
 # 32 high, 64 wide: a swap of the two changes every result below
-MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, None)
+MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, None, "cv2")
 
 
 def _image(height: int, width: int) -> np.ndarray:
@@ -70,3 +71,32 @@ def test_a_very_thin_image_keeps_a_row() -> None:
 
     assert images.shape == (1, 3, 32, 64)
     assert scale.y == 1
+
+
+def test_pillow_averages_the_pixels_that_opencv_skips() -> None:
+    # made four times smaller: of every four columns, the middle two are black and the
+    # outer two 200; OpenCV reads the middle two only
+    image = np.zeros((128, 256, 3), dtype=np.uint8)
+    image[:, 0::4] = image[:, 3::4] = 200
+
+    pillow, _ = preprocess(image, MODEL._replace(resampling="pil"))
+    opencv, _ = preprocess(image, MODEL)
+
+    assert np.abs(pillow[..., 1:-1] - 100).max() <= 1  # inside the edges
+    assert (opencv == 0).all()
+
+
+def test_pillow_gives_the_values_of_a_resize_of_the_rgb_picture() -> None:
+    # a part of a larger image, so its rows are not next to each other in memory
+    image = np.random.default_rng(0).integers(0, 256, (90, 200, 3), dtype=np.uint8)
+    part = image[5:75, 20:150]
+    model = MODEL._replace(
+        resize="stretch", pad_value=None, channels="rgb", resampling="pil"
+    )
+
+    images, scale = preprocess(part, model)
+
+    rgb = Image.fromarray(np.ascontiguousarray(part[..., ::-1]))
+    expected = np.asarray(rgb.resize((64, 32), Image.Resampling.BILINEAR))
+    np.testing.assert_array_equal(images[0], expected.transpose(2, 0, 1))
+    assert scale == (64 / 130, 32 / 70)

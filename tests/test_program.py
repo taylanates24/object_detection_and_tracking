@@ -241,6 +241,7 @@ def _detector_section(folder: Path, score_thr: float = 0.25) -> DetectorConfig:
     model = folder / "model.yaml"
     values = dict(classes=["bus", "car"], height=32, width=64, resize="stretch")
     values.update(pad_value=None, channels="bgr", divide_by=1, nms_iou=None)
+    values.update(resampling="cv2")
     model.write_text(yaml.safe_dump(values))
     return DetectorConfig(str(model), "model.engine", score_thr)
 

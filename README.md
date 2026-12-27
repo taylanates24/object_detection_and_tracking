@@ -112,7 +112,7 @@ The exported model takes `images` (1, 3, height, width) and returns `boxes` (1, 
 
 The second command writes an FP16 copy for TensorRT 11, which takes the precision from the model. The decoding of the boxes stays FP32. The image is a picture like those the model will see: the converter runs the model on it to find the values that FP16 cannot hold.
 
-`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one.
+`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file, `models/yolox_x.yaml` for this one. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
 
 ### Run it with TensorRT
 
@@ -142,6 +142,8 @@ An engine runs only with the version of TensorRT that built it and on the kind o
 python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx \
     --labels labels.json --images images
 ```
+
+A box is a detection of its best class, as in the program. With `--several-classes` it is one of every class whose score is above the threshold, at most as many detections as the model has boxes; detection transformers are measured this way.
 
 It refuses the official validation split unless `--official-val` is given. With `--onnx` it runs the model with ONNX Runtime on the CPU, which is slow on large sets; with `--engine model.engine` in its place it runs [a TensorRT engine](#run-it-with-tensorrt) on the GPU.
 

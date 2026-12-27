@@ -100,11 +100,13 @@ def test_the_official_validation_labels_need_the_flag(
     detection_ap.check_labels(path, labels, official_val=True)
 
 
-def _constant_model(path: Path, box: list[float], scores: list[float]) -> None:
-    """An ONNX model that finds the same box in every image."""
+def _constant_model(
+    path: Path, boxes: list[list[float]], scores: list[list[float]]
+) -> None:
+    """An ONNX model that finds the same boxes in every image."""
     outputs = {
-        "boxes": np.array([[box]], dtype=np.float32),
-        "scores": np.array([[scores]], dtype=np.float32),
+        "boxes": np.array([boxes], dtype=np.float32),
+        "scores": np.array([scores], dtype=np.float32),
     }
     graph = helper.make_graph(
         [
@@ -134,9 +136,10 @@ def test_the_command_runs_the_model_on_the_images(
     definition = tmp_path / "model.yaml"
     values = dict(classes=list(NAMES), height=64, width=64, resize="letterbox")
     values.update(pad_value=114, channels="bgr", divide_by=1, nms_iou=0.65)
+    values.update(resampling="cv2")
     definition.write_text(yaml.safe_dump(values))
     # x 6.4..19.2 of an input 0.64 times the image: the car at x, y 10, 20 by 20
-    _constant_model(tmp_path / "m.onnx", [6.4, 6.4, 19.2, 19.2], [0.0, 0.8])
+    _constant_model(tmp_path / "m.onnx", [[6.4, 6.4, 19.2, 19.2]], [[0.0, 0.8]])
 
     detection_ap.main(
         ["--model", str(definition), "--onnx", str(tmp_path / "m.onnx")]
@@ -154,6 +157,35 @@ def test_an_engine_file_is_run_with_tensorrt(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setitem(sys.modules, "detection.trt_engine", stub)
 
     assert detection_ap.load_engine(None, "m.engine") == ("TensorRT", "m.engine")
+
+
+@pytest.mark.parametrize(
+    ("flags", "bus"), [([], "0.00"), (["--several-classes"], "100.00")]
+)
+def test_a_box_is_a_bus_too_only_with_several_classes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture,
+    flags: list[str],
+    bus: str,
+) -> None:
+    labels = _labels(tmp_path)
+    for image in TRUTH:
+        cv2.imwrite(str(tmp_path / f"{image}.png"), np.zeros((100, 100, 3), np.uint8))
+    definition = tmp_path / "model.yaml"
+    values = dict(classes=list(NAMES), height=64, width=64, resize="stretch")
+    values.update(pad_value=None, channels="rgb", divide_by=255, nms_iou=None)
+    values.update(resampling="pil")
+    definition.write_text(yaml.safe_dump(values))
+    # the bus of image 1 is a car by a little more; the second box is nothing
+    boxes = [[38.4, 6.4, 57.6, 25.6], [0, 0, 1, 1]]
+    _constant_model(tmp_path / "m.onnx", boxes, [[0.6, 0.8], [0, 0]])
+
+    detection_ap.main(
+        ["--model", str(definition), "--onnx", str(tmp_path / "m.onnx")]
+        + ["--labels", str(labels), "--images", str(tmp_path), *flags]
+    )
+
+    assert f"bus: {bus}" in capsys.readouterr().out
 
 
 def test_an_image_that_cannot_be_read_stops(tmp_path: Path) -> None:

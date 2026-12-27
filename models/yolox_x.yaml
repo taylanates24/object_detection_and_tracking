@@ -14,6 +14,7 @@ height: 640  # of the model input, pixels
 width: 640
 resize: letterbox  # letterbox: keep the shape and pad right and bottom; stretch
 pad_value: 114  # of a letterbox; null with stretch
+resampling: cv2  # the bilinear resize the model was trained with: cv2 or pil
 channels: bgr  # the order of the channels that the model was trained with
 divide_by: 1  # pixel values from 0 to 255 are divided by this
 nms_iou: 0.65  # of non maximum suppression in a class; null: none is needed

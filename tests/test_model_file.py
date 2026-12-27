@@ -17,6 +17,7 @@ WIDE = {
     "channels": "rgb",
     "divide_by": 255,
     "nms_iou": None,
+    "resampling": "pil",
 }
 
 
@@ -32,7 +33,7 @@ def test_an_input_that_is_not_square_keeps_its_height_and_width(
     model = read_model(_write(tmp_path, WIDE))
 
     assert model == ModelSpec(
-        ("car", "bus"), 736, 1280, "stretch", None, "rgb", 255, None
+        ("car", "bus"), 736, 1280, "stretch", None, "rgb", 255, None, "pil"
     )
 
 
@@ -53,6 +54,7 @@ def test_the_yolox_file_of_the_repository_states_what_the_checkpoint_takes() -> 
     )
     assert (model.height, model.width) == (640, 640)
     assert (model.resize, model.pad_value) == ("letterbox", 114)
+    assert model.resampling == "cv2"
     assert (model.channels, model.divide_by, model.nms_iou) == ("bgr", 1, 0.65)
 
 
@@ -65,6 +67,7 @@ def test_the_yolox_file_of_the_repository_states_what_the_checkpoint_takes() -> 
         ("height", 0),
         ("width", 640.0),
         ("resize", "crop"),
+        ("resampling", "area"),
         ("pad_value", 300),
         ("channels", "gray"),
         ("divide_by", 0),

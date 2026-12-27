@@ -23,6 +23,7 @@ MODEL_RULES: Rules = {  # every key is needed
     "height": SIDE,
     "width": SIDE,
     "resize": ((str,), lambda x: x in ("letterbox", "stretch"), "letterbox or stretch"),
+    "resampling": ((str,), lambda x: x in ("cv2", "pil"), "cv2 or pil"),
     "pad_value": (
         (int, type(None)),
         lambda x: x is None or 0 <= x <= 255,
@@ -49,6 +50,7 @@ class ModelSpec(NamedTuple):
     channels: str  # "bgr" or "rgb"
     divide_by: float  # pixel values from 0 to 255 are divided by this
     nms_iou: float | None  # None: the model gives no duplicate boxes
+    resampling: str  # "cv2" or "pil": the library whose bilinear resize is used
 
 
 def read_model(path: str) -> ModelSpec:
