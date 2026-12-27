@@ -1,0 +1,8 @@
+# Python 3.12. To run the golden tests of the trained model, tests/golden/model, on
+# the CPU. Do not install it next to requirements-export.txt: onnxruntime and
+# onnxruntime-gpu write the same module.
+-r requirements-dev.txt
+onnxruntime==1.30.0
+# What onnxruntime brings; numpy and packaging are in constraints.txt.
+flatbuffers==26.12.11
+protobuf==7.37.1

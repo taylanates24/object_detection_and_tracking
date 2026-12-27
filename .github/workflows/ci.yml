@@ -112,3 +112,39 @@ jobs:
       - name: Tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m pytest -rs
+
+  # The golden files of the trained model. The model is downloaded from the release and
+  # checked against its recorded checksum; its own licence, stated with the release,
+  # does not allow commercial use.
+  golden-model:
+    name: golden-model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
+
+      - name: Install, with ONNX Runtime for the CPU
+        run: python -m pip install -r requirements-golden.txt -c constraints.txt
+
+      - name: Download the model and check it
+        run: |
+          data="$GITHUB_WORKSPACE/tests/golden/data/model"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 5 --no-progress-meter \
+            --output dfine_s_640.onnx "$(cat "$data/model.url")"
+          sha256sum --check "$data/model.sha256"
+
+      - name: Golden tests of the model
+        env:
+          SORT_GOLDEN_MODEL: ${{ runner.temp }}/dfine_s_640.onnx
+        run: python -m pytest tests/golden/model -rsP
