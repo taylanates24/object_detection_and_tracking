@@ -117,7 +117,7 @@ def test_detections_at_or_below_the_score_threshold_are_dropped() -> None:
     def one_object(rng: np.random.RandomState) -> list[Trajectory]:
         return [Trajectory(0, 0, 100, 100, 0, 0, 80, 80)]
 
-    for score, kept in ((0.4, 0), (0.4001, 1)):  # as `detector.py`: score > thr
+    for score, kept in ((0.4, 0), (0.4001, 1)):  # as `postprocess`: score > thr
         scene = Scene(1, 1, one_object, Noise(score=score, score_spread=0))
         assert len(prepare(scene, 0.4).inputs[0][0]) == kept
 
