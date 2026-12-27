@@ -19,7 +19,7 @@ import detection
 import inference
 import video
 from config import read_config
-from detection import resample
+from detection import cuda_detector, resample
 from detection.cuda_detector import CudaDetector
 from detection.detector import ModelDetector
 from detection.model import ModelSpec
@@ -52,14 +52,18 @@ class Engine:
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         self._copy_in(images)
         self.submit()
-        boxes, scores = self._read("boxes"), self._read("scores")
-        self.wait()
-        return boxes, scores
+        return self.read()
 
     def read(self) -> tuple[np.ndarray, np.ndarray]:
-        boxes, scores = self._read("boxes"), self._read("scores")
+        self.copy_out()
         self.wait()
-        return boxes, scores
+        return self.fetch()
+
+    def copy_out(self) -> None:
+        pass
+
+    def fetch(self) -> tuple[np.ndarray, np.ndarray]:
+        return self._read("boxes"), self._read("scores")
 
     def _copy_in(self, images: np.ndarray) -> None:
         done.append("copy_in")
@@ -82,8 +86,15 @@ class Preprocessor:
         self._model = model
 
     def submit(self, image: np.ndarray) -> Scale:
+        scale = self.stage(image)
+        self.queue()
+        return scale
+
+    def queue(self) -> None:
         self._send(None)
         self._launch(None)
+
+    def stage(self, image: np.ndarray) -> Scale:
         height, width = image.shape[:2]
         return Scale(self._model.width / width, self._model.height / height)
 
@@ -94,25 +105,40 @@ class Preprocessor:
         done.append("kernel")
 
 
+class Graph:
+    """A `CudaGraph` that notes its launches; its capture does the work once."""
+
+    def __init__(self, stream: Any, work: Any, uses: tuple) -> None:
+        work()
+
+    def launch(self) -> None:
+        done.append("launch")
+
+
 class Marks:
     """Notes the points in `done`; the work between them takes fixed times."""
 
     def __init__(self) -> None:
         self._queued = 0
+        self.paused = False
 
     def record(self, stream: Any) -> None:
+        if self.paused:
+            return
         assert stream == "stream"
         done.append("mark")
         self._queued += 1
 
     def split(self) -> list[float]:
         points, self._queued = self._queued, 0
-        return {4: [1.0, 2.0, 0.5], 5: [1.0, 0.25, 2.0, 0.5]}[points]
+        return {2: [3.0], 4: [1.0, 2.0, 0.5], 5: [1.0, 0.25, 2.0, 0.5]}[points]
 
 
 # the order of the marks and of the work of one frame
 ON_CPU = ["mark", "copy_in", "mark", "run", "mark", "mark", "wait"]
 ON_GPU = ["mark", "send", "mark", "kernel", "mark", "run", "mark", "mark", "wait"]
+CAPTURE = ["send", "kernel", "run"]  # what the graph takes, without marks
+FROM_GRAPH = ["mark", "launch", "mark", "wait"]
 
 
 def _cuda_modules(monkeypatch: pytest.MonkeyPatch, **modules: Any) -> None:
@@ -184,41 +210,68 @@ def test_every_frame_is_in_every_stage_once_and_in_order(
     assert bench_program.analyze(record, warmup=2)["frames"] == FRAMES - 2
 
 
+@pytest.mark.parametrize("graph", [True, False])
 def test_an_input_made_on_the_gpu_is_in_the_same_stages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph: bool
 ) -> None:
     _make_video(tmp_path / "in.mp4")
     recorder = bench_program.Recorder()
     marks = Marks()
     engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
-    preprocessor = bench_program.timed_preprocessor(
-        Preprocessor, recorder, lambda: marks
+    preprocessor = bench_program.timed_preprocessor(Preprocessor, lambda: marks)
+    detector = bench_program.timed_detector(
+        CudaDetector, recorder, lambda: marks, graph
     )
-    _cuda_modules(monkeypatch, cuda_preprocess={"CudaPreprocessor": preprocessor})
+    _cuda_modules(
+        monkeypatch,
+        cuda_preprocess={"CudaPreprocessor": preprocessor},
+        cuda_graph={"CudaGraph": Graph},
+    )
     monkeypatch.setattr(
         inference,
         "load_detector",
-        lambda section: CudaDetector(PILLOW_MODEL, engine("m"), section.score_thr),
+        lambda section: detector(PILLOW_MODEL, engine("m"), section.score_thr),
     )
     done.clear()
 
     record = bench_program.run_program(_config(tmp_path, "measured.mp4"), recorder)
 
-    assert done == ON_GPU * FRAMES
-    assert record["split"] == [[1.0, 0.25, 2.0, 0.5]] * FRAMES
+    later = FRAMES - 1  # the first frame is run step by step
+    if graph:
+        assert done == ON_GPU + CAPTURE + FROM_GRAPH * later
+        assert record["split"] == [[1.0, 0.25, 2.0, 0.5]] + [[3.0]] * later
+    else:
+        assert done == ON_GPU * FRAMES
+        assert record["split"] == [[1.0, 0.25, 2.0, 0.5]] * FRAMES
+    assert record["graphed"] == [False] + [graph] * later
     stamps = record["stamps"]
     assert [len(stamps[stage]) for stage in STAGES] == [FRAMES] * len(STAGES)
     for number in range(FRAMES):
         times = [time for stage in STAGES for time in stamps[stage][number]]
         assert times == sorted(times)
+    bench_program.check_graph(record, graph, warmup=2)
     result = bench_program.analyze(record, warmup=2)
-    assert result["stages"]["kernel"]["p50"] == pytest.approx(0.25)
+    part, taken = ("graph", 3.0) if graph else ("kernel", 0.25)
+    assert result["stages"][part]["p50"] == pytest.approx(taken)
+    assert ("kernel" in result["stages"]) != graph
+
+
+@pytest.mark.parametrize(
+    ("graphed", "graph"),
+    [([False, True, False], True), ([False, False, False], True), ([True] * 3, False)],
+)
+def test_a_turn_whose_frames_did_not_run_as_its_case_says_stops(
+    graphed: list, graph: bool
+) -> None:
+    with pytest.raises(SystemExit, match="frames after the warm-up"):
+        bench_program.check_graph({"graphed": graphed}, graph, warmup=1)
 
 
 @pytest.mark.parametrize(
     ("flags", "work"),
     [
         ([], ["send", "kernel", "run", "wait"]),
+        (["--no-graph"], ["send", "kernel", "run", "wait"]),
         (["--cpu-preprocess"], ["copy_in", "run", "wait"]),
     ],
 )
@@ -236,15 +289,21 @@ def test_a_turn_runs_the_program_with_its_input_on_the_gpu_or_the_cpu(
         monkeypatch,
         trt_engine={"TrtEngine": Engine},
         cuda_preprocess={"CudaPreprocessor": Preprocessor},
+        cuda_graph={"CudaGraph": Graph},
     )
     monkeypatch.setattr(resample, "runs_on_gpu", resample.runs_on_gpu)
+    monkeypatch.setattr(cuda_detector, "CudaDetector", CudaDetector)  # put back
     done.clear()
 
     bench_program.child(
         [str(config), str(tmp_path / "record.json"), "--no-events", *flags]
     )
 
-    assert done == work * FRAMES
+    if not flags:  # one frame step by step, then from the graph
+        work = work + CAPTURE + ["launch", "wait"] * (FRAMES - 1)
+    else:
+        work = work * FRAMES
+    assert done == work
     record = json.loads((tmp_path / "record.json").read_text())
     assert len(record["stamps"]["preprocess"]) == FRAMES
     assert record["split"] == []
@@ -426,6 +485,24 @@ def test_every_case_gets_a_config_that_the_program_accepts(tmp_path: Path) -> No
     assert written.detector.engine == str(Path("a.engine").resolve())
 
 
+def test_every_case_can_take_turns_without_graphs(tmp_path: Path) -> None:
+    options = bench_program._arguments(
+        ["--run", "models/dfine_s.yaml", "a.engine", "--video", "v.mp4"]
+        + ["--save-video", "off", "--compare-no-graph", "--compare-cpu"]
+    )
+
+    cases = bench_program.make_cases(options, tmp_path)
+
+    assert [(case.name, case.cpu, case.graph) for case in cases] == [
+        ("a v not written", False, True),
+        ("a v not written, no graph", False, False),
+        ("a v not written, CPU input", True, True),
+    ]
+    record = tmp_path / "r.json"
+    assert "--no-graph" not in bench_program.child_command(cases[0], record)
+    assert "--no-graph" in bench_program.child_command(cases[1], record)
+
+
 def test_every_case_can_take_turns_with_its_input_made_on_the_cpu(
     tmp_path: Path,
 ) -> None:
@@ -529,19 +606,23 @@ def test_an_input_made_on_the_gpu_is_timed_on_the_stream_of_the_engine(
     marks = bench_program.CudaMarks()
     engine_class = bench_program.timed_engine(trt.TrtEngine, recorder, lambda: marks)
     preprocessor = bench_program.timed_preprocessor(
-        cuda_preprocess.CudaPreprocessor, recorder, lambda: marks
+        cuda_preprocess.CudaPreprocessor, lambda: marks
     )
     monkeypatch.setattr(cuda_preprocess, "CudaPreprocessor", preprocessor)
+    detector_class = bench_program.timed_detector(
+        CudaDetector, recorder, lambda: marks, True
+    )
     model = ModelSpec(("a",) * 4, 2, 8, "stretch", None, "bgr", 1, None, "pil")
-    detector = CudaDetector(model, engine_class(path), 0.4)
+    detector = detector_class(model, engine_class(path), 0.4)
     image = np.random.default_rng(0).integers(0, 256, (6, 24, 3), np.uint8)
     expected = trt.TrtEngine(path)(preprocess(image, model)[0])
 
-    for _ in range(2):  # the marks are used again
+    for _ in range(3):  # step by step, then from the graph twice
         found = detector._run_model(image)[:2]
         for one, other in zip(expected, found, strict=True):
             np.testing.assert_array_equal(one, other)
 
-    assert [len(split) for split in recorder.split] == [4, 4]
+    assert [len(split) for split in recorder.split] == [4, 1, 1]
     assert min(map(min, recorder.split)) >= 0
-    assert len(recorder.stamps["preprocess"]) == len(recorder.stamps["inference"]) == 2
+    assert recorder.graphed == [False, True, True]
+    assert len(recorder.stamps["preprocess"]) == len(recorder.stamps["inference"]) == 3

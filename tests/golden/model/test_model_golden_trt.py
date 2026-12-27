@@ -10,8 +10,9 @@ computed here, as only its tracks are recorded, and tracks change with small
 differences in score.
 
 The detector is the one that the program makes, which prepares the input of D-FINE on
-the GPU. Its detections and tracks must be exactly those of the same engine with the
-input prepared on the CPU.
+the GPU and runs pictures of one size from a CUDA graph. Its detections and tracks
+must be exactly those of the same engine with the input prepared on the CPU, and of
+the same detector without graphs.
 
 `SORT_GOLDEN_MODEL` names the model file and `SORT_GOLDEN_MODEL_FP16` its FP16
 copy, made with `export.to_fp16`. Needs the packages of requirements-export.txt and
@@ -68,6 +69,7 @@ class Engines(NamedTuple):
 
     program: inference.Detector  # as the program makes it
     cpu: ModelDetector  # the input is made on the CPU
+    stepped: CudaDetector  # the input is made on the GPU, without graphs
     least: float  # the part of the objects that it must find
 
 
@@ -84,8 +86,9 @@ def engine(
     program = inference.load_detector(section)
     model = read_model(str(harness.MODEL_FILE))
     cpu = ModelDetector(model, TrtEngine(str(built)), harness.SCORE_THR)
+    stepped = CudaDetector(model, TrtEngine(str(built)), harness.SCORE_THR, graph=False)
     built.unlink()  # loaded already
-    return Engines(program, cpu, LEAST[request.param])
+    return Engines(program, cpu, stepped, LEAST[request.param])
 
 
 @pytest.fixture(scope="module")
@@ -137,4 +140,20 @@ def test_the_input_of_the_gpu_gives_what_the_input_of_the_cpu_gives(
             {name: harness.record_picture(engine.program, name)},
         )
     _same(harness.record_frames(engine.cpu), harness.record_frames(engine.program))
+    assert engine.program.on_graph  # the frames are of one size
     _same(harness.record_sequence(engine.cpu), harness.record_sequence(engine.program))
+
+
+def test_a_graph_gives_what_the_steps_give(engine: Engines) -> None:
+    program = engine.program
+    assert isinstance(program, CudaDetector)
+
+    for name in harness.picture_names():
+        program.detect(harness.read_picture(name)[::-1, ::-1].copy())  # its size
+        found = harness.record_picture(program, name)  # so this one is from a graph
+
+        assert program.on_graph
+        _same({name: harness.record_picture(engine.stepped, name)}, {name: found})
+    _same(harness.record_frames(engine.stepped), harness.record_frames(program))
+    _same(harness.record_sequence(engine.stepped), harness.record_sequence(program))
+    assert not engine.stepped.on_graph
