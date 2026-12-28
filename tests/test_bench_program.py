@@ -345,7 +345,8 @@ def _record() -> dict[str, Any]:
     offsets = {  # of each stage in its frame, milliseconds
         "decode": (0, 2),
         "preprocess": (2, 6),
-        "inference": (6, 16),
+        "submit": (6, 8),
+        "wait": (8, 16),
         "postprocess": (16, 17),
         "tracker": (18, 19),  # 1 ms in no stage before it
         "drawing": (19, 20),
@@ -380,8 +381,10 @@ def test_latency_throughput_and_the_unexplained_rest() -> None:
     assert result["frames"] == 3
     assert result["latency"] == pytest.approx({"p50": 25, "p95": 25})
     assert result["throughput_fps"] == pytest.approx(100)  # not 1000 / 25
-    assert result["unexplained"] == pytest.approx({"p50_ms": 3, "share": 3 / 25})
-    assert result["stages"]["inference"]["p50"] == pytest.approx(10)
+    assert result["stages"]["queued"]["p50"] == pytest.approx(3)
+    assert result["stages"]["to_tracks"]["p50"] == pytest.approx(17)  # 2 to 19
+    assert result["stages"]["submit"]["p50"] == pytest.approx(2)
+    assert result["stages"]["wait"]["p50"] == pytest.approx(8)
     assert result["stages"]["model"]["p50"] == pytest.approx(6)
     assert result["stages"]["call_rest"]["p50"] == pytest.approx(1)
     assert result["stages"]["detect"]["p50"] == pytest.approx(15)  # 4 + 10 + 1
@@ -390,6 +393,23 @@ def test_latency_throughput_and_the_unexplained_rest() -> None:
     assert result["close_ms"] == pytest.approx(4)
     assert result["run_fps"] == pytest.approx(2)
     assert result["tracks_a_frame"] == pytest.approx(3)
+
+
+def test_the_time_in_which_no_stage_of_any_frame_runs_is_unexplained() -> None:
+    record = _record()
+    for spans in record["stamps"].values():  # 50 ms apart: nothing overlaps
+        for number, span in enumerate(spans):
+            span[:] = [time + 0.04 * number for time in span]
+
+    result = bench_program.analyze(record, warmup=1)
+
+    # the 3 ms between the stages of a frame and the 25 ms until the next one
+    assert result["unexplained"] == pytest.approx({"ms_a_frame": 28, "share": 28 / 50})
+    assert result["stages"]["queued"]["p50"] == pytest.approx(3)
+
+    # 10 ms apart, the next frame is worked on in those 3 ms; the last one has none
+    overlapping = bench_program.analyze(_record(), warmup=1)["unexplained"]
+    assert overlapping == pytest.approx({"ms_a_frame": 3 / 3, "share": 3 / 30})
 
 
 def test_a_stage_that_is_not_seen_stops_the_analysis() -> None:
@@ -588,7 +608,7 @@ def test_an_engine_that_is_marked_gives_what_the_engine_gives(tmp_path: Path) ->
 
     (split,) = recorder.split
     assert len(split) == 3 and min(split) >= 0
-    assert len(recorder.stamps["inference"]) == 1
+    assert len(recorder.stamps["submit"]) == len(recorder.stamps["wait"]) == 1
 
 
 @pytest.mark.gpu
@@ -625,4 +645,5 @@ def test_an_input_made_on_the_gpu_is_timed_on_the_stream_of_the_engine(
     assert [len(split) for split in recorder.split] == [4, 1, 1]
     assert min(map(min, recorder.split)) >= 0
     assert recorder.graphed == [False, True, True]
-    assert len(recorder.stamps["preprocess"]) == len(recorder.stamps["inference"]) == 3
+    for stage in ("preprocess", "submit", "wait"):
+        assert len(recorder.stamps[stage]) == 3

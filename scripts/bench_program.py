@@ -6,30 +6,31 @@ python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
 What is timed is `inference.py` itself. Each turn runs it in a process of its own, in
 which the functions it calls are replaced by ones that note when they started and
 ended, so no file of the program changes. The stages of a frame are decoding, preparing,
-the engine, turning its outputs into detections, tracking, drawing and writing the
-video. CUDA events on the stream of the engine split its work into the copy to the GPU,
-the model and the copy back, without a wait that the program does not make. "detect" is
-preparing, the engine and the outputs into detections: all that happens to a picture in
-memory until its boxes.
+submitting the work of the engine, waiting for its outputs, turning them into
+detections, tracking, drawing and writing the video. CUDA events on the stream of the
+engine split its work into the copy to the GPU, the model and the copy back, without a
+wait that the program does not make. "detect" is the time that the program spends on
+the detections of a frame: preparing, submitting, waiting and the outputs into
+detections.
 
 For a model whose input the program makes on the GPU (`detection.cuda_detector`),
 preparing is what the host does for it: it copies the picture into pinned memory and
-queues the copy to the GPU and the kernel. The engine is then timed from its start to
-the reading of the outputs, and the events split the work of the stream into the copy,
-the kernel, the model and the copy back. With `--compare-cpu` every case also takes
-turns with the input made on the CPU.
+queues the copy to the GPU and the kernel. The events then split the work of the stream
+into the copy, the kernel, the model and the copy back. With `--compare-cpu` every case
+also takes turns with the input made on the CPU.
 
 The detector runs pictures of one size from a CUDA graph. The host then only copies
-the picture into pinned memory while preparing, the engine is timed from the launch of
-the graph, and the events give the time of the whole graph, not of its parts. With
+the picture into pinned memory while preparing, submitting is the launch of the graph,
+and the events give the time of the whole graph, not of its parts. With
 `--compare-no-graph` every case also takes turns without graphs. A turn whose frames
 after the warm-up are not all run as its case says stops the measurement.
 
 Latency is the time from the start of the decoding of a frame to the end of its last
-stage. Throughput is the number of frames after the warm-up divided by the time between
-the ends of the frames. What is left of the latency after the stages is reported as
-unexplained. While a turn runs, its memory, CPU and GPU use are sampled from outside
-(`scripts.usage`).
+stage; "queued" is the part of it in which no stage of the frame ran, and "to_tracks" is
+the time from the frame in memory to its tracks. Throughput is the number of frames
+after the warm-up divided by the time between the ends of the frames. The part of that
+time in which no stage of any frame ran is reported as unexplained. While a turn runs,
+its memory, CPU and GPU use are sampled from outside (`scripts.usage`).
 
 The cases are every engine with every video, with and without writing the output, and
 they take turns for `--rounds` rounds. A turn waits until the GPU and the CPUs are free;
@@ -69,11 +70,12 @@ from tracking import Tracker
 from video import open_output, open_video
 
 ROOT = Path(__file__).resolve().parents[1]
-# of a frame, in the order they run; "inference" is the whole call of the engine
+# of a frame, in the order they run
 STAGES = (
     "decode",
     "preprocess",
-    "inference",
+    "submit",
+    "wait",
     "postprocess",
     "tracker",
     "drawing",
@@ -165,9 +167,9 @@ class Recorder:
         """Note a stage that started at `start` and ends now."""
         self.stamps[stage].append((start, time.perf_counter()))
 
-    def ran(self, start: float, marks: Marks) -> None:
-        """Note a run of the engine that started at `start`, and its parts."""
-        self.add("inference", start)
+    def waited(self, start: float, marks: Marks) -> None:
+        """Note a wait for the engine that started at `start`, and what it ran."""
+        self.add("wait", start)
         if split := marks.split():
             self.split.append(split)
 
@@ -188,19 +190,22 @@ def timed_engine(
 ) -> type:
     """Return `base`, an engine like `TrtEngine`, that notes the time of its calls.
 
-    With `make_marks`, the queue of the GPU is marked around the copy of the input,
-    the run of the model and the copies of the outputs.
+    A call is `submit` until it waits for the GPU, and `wait` from there on. With
+    `make_marks`, the queue of the GPU is marked around the copy of the input, the
+    run of the model and the copies of the outputs.
     """
 
     class Timed(base):  # type: ignore[misc]
         def __init__(self, *arguments: Any) -> None:
             super().__init__(*arguments)
             self._marks = (make_marks or NoMarks)()
+            self._called: float | None = None  # when, inside a call only
+            self._waits = 0.0
 
         def __call__(self, images: np.ndarray) -> Any:
-            start = time.perf_counter()
+            self._called = time.perf_counter()
             outputs = super().__call__(images)
-            recorder.ran(start, self._marks)
+            recorder.waited(self._waits, self._marks)
             return outputs
 
         def _mark(self) -> None:
@@ -215,8 +220,14 @@ def timed_engine(
             super().submit()
             self._mark()
 
+        def copy_out(self) -> None:
+            super().copy_out()
+            self._mark()
+
         def wait(self) -> None:
-            self._mark()  # the copies of the outputs are queued before this
+            if self._called is not None:
+                recorder.add("submit", self._called)
+                self._called, self._waits = None, time.perf_counter()
             super().wait()
 
     return Timed
@@ -256,18 +267,17 @@ def timed_detector(
     make_marks: Callable[[], Marks] | None,
     graph: bool,
 ) -> type:
-    """Return `base`, like `CudaDetector`, that notes the time of its two steps.
+    """Return `base`, like `CudaDetector`, that notes the time of its steps.
 
-    Preparing is `preprocess` and running the engine is `inference`, with and without
-    a graph; with `graph` False it has none. A graph is marked at its ends only, and
-    nothing is marked while one is captured.
+    They are `preprocess`, `submit` and `wait`, with and without a graph; with `graph`
+    False it has none. A graph is marked at its ends only, and nothing is marked while
+    one is captured.
     """
 
     class Timed(base):  # type: ignore[misc]
         def __init__(self, *arguments: Any) -> None:
             super().__init__(*arguments, graph=graph)
             self._marks = (make_marks or NoMarks)()
-            self._submitted = 0.0
 
         def _prepare(self, image: np.ndarray) -> Any:
             start = time.perf_counter()
@@ -276,15 +286,19 @@ def timed_detector(
             return scale
 
         def _submit(self) -> None:
-            self._submitted = time.perf_counter()
-            if self.on_graph:  # the wait of the engine marks the end
+            start = time.perf_counter()
+            if self.on_graph:  # the engine marks its own work without one
                 self._marks.record(self._gpu_engine.stream)
             super()._submit()
+            if self.on_graph:
+                self._marks.record(self._gpu_engine.stream)
+            recorder.add("submit", start)
+            recorder.graphed.append(self.on_graph)
 
         def _collect(self, scale: Any) -> Any:
+            start = time.perf_counter()
             outputs = super()._collect(scale)
-            recorder.ran(self._submitted, self._marks)
-            recorder.graphed.append(self.on_graph)
+            recorder.waited(start, self._marks)
             return outputs
 
         def _capture(self) -> Any:
@@ -482,24 +496,38 @@ def _split(
 ) -> dict[str, np.ndarray]:
     """Return the parts of the work on the stream, and what the host has besides.
 
-    "call_rest" is the time of the call of the engine that no part takes. With the
-    input made on the GPU the work starts while it is prepared, so it is the time of
-    both stages that no part takes.
+    "call_rest" is the time from the start of `submit` to the outputs that no part
+    takes; the outputs may be there before the program waits for them. With the input
+    made on the GPU step by step the work starts while it is prepared, so the time is
+    from the start of `preprocess`.
+
+    Args:
+        record: Of `run_program`.
+        stages: The start and end of every stage in seconds, (frames, 2) each.
     """
     if not record["split"]:
         return {}
-    if len(record["split"]) != len(stages["inference"]):
+    if len(record["split"]) != len(stages["wait"]):
         raise SystemExit("The runs of the engine and their marks differ in number.")
     # the frames before the graph are split otherwise; they are not in the warm-up only
     count = len(record["split"][-1])
     rows = [row if len(row) == count else [np.nan] * count for row in record["split"]]
     parts = np.array(rows).T
     columns = dict(zip(SPLITS[len(parts)], parts, strict=True))
-    host = stages["inference"]
-    if "kernel" in columns:
-        host = host + stages["preprocess"]
+    first = stages["preprocess" if "kernel" in columns else "submit"]
+    host = 1000 * (stages["wait"][:, 1] - first[:, 0])
     columns["call_rest"] = host - parts.sum(axis=0)
     return columns
+
+
+def _covered(spans: np.ndarray, start: float, end: float) -> float:
+    """Return the seconds from `start` to `end` that are in one of the spans."""
+    clipped = np.clip(spans.reshape(-1, 2), start, end)
+    covered, until = 0.0, start
+    for first, last in clipped[np.argsort(clipped[:, 0])]:
+        covered += max(0.0, last - max(first, until))
+        until = max(until, last)
+    return float(covered)
 
 
 def check_graph(record: dict[str, Any], graph: bool, warmup: int) -> None:
@@ -525,7 +553,7 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
 
     Returns:
         p50 and p95 of the stages and of the latency, throughput, the part of the
-        latency that no stage explains, and the times around the frames.
+        time that no stage explains, and the times around the frames.
     """
     stages = [s for s in STAGES if s != "encode" or s in record["stamps"]]
     spans = _spans(record, stages)
@@ -535,13 +563,16 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
     durations = 1000 * (spans[..., 1] - spans[..., 0])
     columns = dict(zip(stages, durations, strict=True))
     columns["detect"] = sum(
-        columns[stage] for stage in ("preprocess", "inference", "postprocess")
+        columns[stage] for stage in ("preprocess", "submit", "wait", "postprocess")
     )
-    columns |= _split(record, columns)
+    of_stage = dict(zip(stages, spans, strict=True))
+    columns |= _split(record, of_stage)
     end = spans[-1, :, 1]
     latency = 1000 * (end - spans[0, :, 0])
-    unexplained = (latency - durations.sum(axis=0))[warmup:]
+    columns["queued"] = latency - durations.sum(axis=0)
+    columns["to_tracks"] = 1000 * (of_stage["tracker"][:, 1] - of_stage["decode"][:, 1])
     window = float(end[-1] - end[warmup - 1])
+    unexplained = window - _covered(spans, end[warmup - 1], end[-1])
     measured = {name: values[warmup:] for name, values in columns.items()}
     result = {
         "frames": frames - warmup,
@@ -549,8 +580,8 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
         "latency": _percentiles(latency[warmup:]),
         "throughput_fps": (frames - warmup) / window,
         "unexplained": {
-            "p50_ms": float(np.median(unexplained)),
-            "share": float(unexplained.mean() / latency[warmup:].mean()),
+            "ms_a_frame": 1000 * unexplained / (frames - warmup),
+            "share": unexplained / window,
         },
         "run_fps": frames / (record["run"][1] - record["run"][0]),
         "window": [float(end[warmup - 1]), float(end[-1])],
@@ -927,8 +958,8 @@ def _table(name: str, one: dict[str, Any]) -> str:
     lines.append(f"throughput, frames a second: {_cell(one['throughput_fps'], 1)}")
     share = one["unexplained"]["share"]["median"]
     lines.append(
-        f"unexplained: p50 {_cell(one['unexplained']['p50_ms'])} ms, "
-        f"{100 * share:.1f}% of the mean latency"
+        f"unexplained: {_cell(one['unexplained']['ms_a_frame'])} ms a frame, "
+        f"{100 * share:.1f}% of the time"
     )
     window = one["resources"]["window"]
     for key in ("ram_peak_mib", "cpu_mean_percent", "vram_peak_mib"):
