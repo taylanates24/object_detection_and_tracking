@@ -10,6 +10,7 @@ import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -76,6 +77,67 @@ class Detector:
         )
 
 
+class Early(Detector):
+    """Works on a frame as soon as it is started; notes the order in `log`.
+
+    With `late`, an error on a frame shows when its detections are asked for.
+    """
+
+    def __init__(
+        self,
+        boxes: Callable[[int], list] = lambda number: [CAR],
+        late: bool = False,
+    ) -> None:
+        super().__init__(boxes)
+        self.late = late
+        self.log: list[str] = []
+        self.running: int | None = None
+
+    def start(self, image: np.ndarray) -> "Started":
+        self.wait()
+        number = _number(image)
+        self.log.append(f"start {number}")
+        error = found = None
+        try:
+            found = super().detect(image)
+        except RuntimeError as failure:
+            if not self.late:
+                raise
+            error = failure
+        self.running = number
+        return Started(self, number, found, error)
+
+    def wait(self) -> None:
+        if self.running is not None:
+            self.log.append(f"wait {self.running}")
+            self.running = None
+
+    def detect(self, image: np.ndarray) -> Detections:
+        raise AssertionError("the program did not start on the frame")
+
+
+class Started(NamedTuple):
+    """What finds the objects in the frame that `Early` was started on."""
+
+    detector: Early
+    number: int
+    found: Detections | None
+    error: RuntimeError | None
+
+    def detect(self, image: np.ndarray) -> Detections:
+        assert _number(image) == self.number
+        if self.detector.running == self.number:
+            self.detector.wait()
+        self.detector.log.append(f"detect {self.number}")
+        if self.error:
+            raise self.error
+        assert self.found is not None
+        return self.found
+
+
+both_kinds = pytest.mark.parametrize("kind", [Detector, Early])
+
+
 def _write_config(
     folder: Path, tracker: str = "", save: bool = True, **files: str
 ) -> str:
@@ -110,17 +172,21 @@ def program(tmp_path: Path) -> Callable:
     return run
 
 
-def test_every_frame_is_written_at_the_size_of_the_input(program: Callable) -> None:
-    frames = program(Detector())
+@both_kinds
+def test_every_frame_is_written_at_the_size_of_the_input(
+    program: Callable, kind: type[Detector]
+) -> None:
+    frames = program(kind())
 
     assert [_number(frame) for frame in frames] == list(range(FRAMES))
     assert frames[0].shape == (SIZE[1], SIZE[0], 3)
 
 
+@both_kinds
 def test_the_box_is_drawn_where_the_object_is_once_it_is_confirmed(
-    program: Callable,
+    program: Callable, kind: type[Detector]
 ) -> None:
-    frames = program(Detector())
+    frames = program(kind())
 
     y1, x1, y2, x2 = CAR
     bottom = [frame[y2, (x1 + x2) // 2].max() > 60 for frame in frames]
@@ -139,14 +205,86 @@ def test_a_frame_without_objects_is_written_as_it_is(
         assert np.abs(before.astype(int) - after.astype(int)).mean() < 2
 
 
+@both_kinds
 def test_the_detector_gets_only_the_frames_that_are_not_skipped(
-    program: Callable,
+    program: Callable, kind: type[Detector]
 ) -> None:
-    detector = Detector()
+    detector = kind()
 
     program(detector, "skip_frame: 2")
 
     assert detector.seen == [0, 3, 6, 9]
+
+
+def _moving(number: int) -> list:
+    """One car, 4 px a frame further right."""
+    return [[10, 10 + 4 * number, 44, 50 + 4 * number]]
+
+
+@pytest.mark.parametrize("tracker", ["", "skip_frame: 1", "skip_frame: 4"])
+def test_a_detector_that_starts_early_changes_no_frame(
+    program: Callable, tracker: str
+) -> None:
+    expected = program(Detector(_moving), tracker)
+
+    frames = program(Early(_moving), tracker)
+
+    assert [_number(frame) for frame in frames] == list(range(FRAMES))
+    assert sum(map(_has_a_drawing, expected)) >= FRAMES - 5
+    np.testing.assert_array_equal(frames, expected)
+
+
+def test_the_next_frame_is_started_before_one_is_tracked(program: Callable) -> None:
+    detector = Early()
+
+    program(detector)
+
+    expected = ["start 0"]
+    for number in range(1, FRAMES):
+        expected += [f"wait {number - 1}", f"start {number}", f"detect {number - 1}"]
+    last = FRAMES - 1
+    assert detector.log == [*expected, f"wait {last}", f"detect {last}"]
+
+
+@pytest.mark.parametrize("error", [ValueError, KeyboardInterrupt])
+def test_what_was_started_is_waited_for_when_the_program_stops(
+    program: Callable,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[BaseException],
+) -> None:
+    detector = Early()
+    draw = inference.draw_tracks
+
+    def stops_at_frame_3(frame: np.ndarray, *rest: object) -> None:
+        if _number(frame) == 3:
+            raise error("no pen")
+        draw(frame, *rest)
+
+    monkeypatch.setattr(inference, "draw_tracks", stops_at_frame_3)
+
+    with pytest.raises(error, match="no pen") as failed:
+        program(detector)
+
+    # the traceback keeps the generators alive, so `run` itself has to close them
+    assert failed.traceback
+    assert detector.log[-2:] == ["detect 3", "wait 4"]
+    written = _read_video(tmp_path / "out.mp4")
+    assert [_number(frame) for frame in written] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_a_short_video_is_worked_on_to_its_end(count: int) -> None:
+    images = [np.full((32, 32, 3), GREY_STEP * n, np.uint8) for n in range(count)]
+    detector = Early()
+
+    started = inference.start_on_each(images, detector, lambda number: True)
+    found = [
+        (_number(image), len(finder.detect(image).labels))
+        for image, finder in inference.look_ahead(started)
+    ]
+
+    assert found == [(number, 1) for number in range(count)]
 
 
 def test_no_file_is_written_without_save_video(
@@ -192,16 +330,22 @@ def test_the_tracker_gets_the_settings_of_the_config(
     assert sum(map(_has_a_drawing, frames)) == drawn
 
 
+@pytest.mark.parametrize("late", [None, False, True])
 def test_the_video_written_up_to_an_error_can_be_read(
-    program: Callable, tmp_path: Path
+    program: Callable, tmp_path: Path, late: bool | None
 ) -> None:
+    """The error of a detector, and of one that starts early: at the start or after."""
+
     def stops_at_frame_5(number: int) -> list:
         if number == 5:
             raise RuntimeError("the model failed")
         return [CAR]
 
     with pytest.raises(RuntimeError, match="the model failed") as failed:
-        program(Detector(stops_at_frame_5))
+        if late is None:
+            program(Detector(stops_at_frame_5))
+        else:
+            program(Early(stops_at_frame_5, late))
 
     # the traceback keeps the frames of `run` alive, so only its blocks close the file
     assert failed.traceback
@@ -425,7 +569,8 @@ def test_a_run_ends_with_one_line_about_it(
 
     (line,) = [record.getMessage() for record in caplog.records]
     assert line.startswith(f"frames: {FRAMES}; ")
-    assert line.endswith(" ms a frame to detect, track and draw")
+    assert line.endswith(" frames a second")
+    assert float(line.split()[2]) > 0
     assert capsys.readouterr().out == ""  # nothing for every frame
 
 

@@ -11,8 +11,9 @@ differences in score.
 
 The detector is the one that the program makes, which prepares the input of D-FINE on
 the GPU and runs pictures of one size from a CUDA graph. Its detections and tracks
-must be exactly those of the same engine with the input prepared on the CPU, and of
-the same detector without graphs.
+must be exactly those of the same engine with the input prepared on the CPU, of the
+same detector without graphs, and of the program when it finishes each frame before
+the next one is started.
 
 `SORT_GOLDEN_MODEL` names the model file and `SORT_GOLDEN_MODEL_FP16` its FP16
 copy, made with `export.to_fp16`. Needs the packages of requirements-export.txt and
@@ -41,6 +42,7 @@ from export import build_engine  # noqa: E402
 from tests.golden.model import harness  # noqa: E402
 from tests.golden.model.compare import Record, same_objects  # noqa: E402
 from tests.golden.model.records import PICTURES_CSV, read_record  # noqa: E402
+from tracking import Tracker  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -157,3 +159,29 @@ def test_a_graph_gives_what_the_steps_give(engine: Engines) -> None:
     _same(harness.record_frames(engine.stepped), harness.record_frames(program))
     _same(harness.record_sequence(engine.stepped), harness.record_sequence(program))
     assert not engine.stepped.on_graph
+
+
+def test_images_that_overlap_on_the_gpu_give_what_they_give_one_by_one(
+    engine: Engines,
+) -> None:
+    program = engine.program
+    assert isinstance(program, inference.EarlyDetector)
+    pictures = [harness.read_picture(name) for name in harness.picture_names()]
+    images = [*pictures, *harness.frames(), *pictures[::-1]]
+    expected = [program.detect(image) for image in images]
+    one_by_one, overlapping = Tracker(), Tracker()
+
+    work = inference.start_on_each(images, program, lambda number: True)
+    seen = 0
+    for number, (image, finder) in enumerate(inference.look_ahead(work)):
+        assert finder is not None
+        found = finder.detect(image)
+        tracks = inference.process_frame(image, finder, overlapping, 1 / harness.FPS)
+        for one, other in zip(
+            (*expected[number], *one_by_one.update(expected[number], 1 / harness.FPS)),
+            (*found, *tracks),
+            strict=True,
+        ):
+            np.testing.assert_array_equal(one, other, err_msg=f"image {number}")
+        seen += 1
+    assert seen == len(images)

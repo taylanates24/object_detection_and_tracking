@@ -210,10 +210,13 @@ def test_every_frame_is_in_every_stage_once_and_in_order(
     assert bench_program.analyze(record, warmup=2)["frames"] == FRAMES - 2
 
 
+@pytest.mark.parametrize("overlap", [True, False])
 @pytest.mark.parametrize("graph", [True, False])
 def test_an_input_made_on_the_gpu_is_in_the_same_stages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph: bool, overlap: bool
 ) -> None:
+    if not overlap:
+        monkeypatch.setattr(inference, "look_ahead", iter)
     _make_video(tmp_path / "in.mp4")
     recorder = bench_program.Recorder()
     marks = Marks()
@@ -250,6 +253,9 @@ def test_an_input_made_on_the_gpu_is_in_the_same_stages(
         times = [time for stage in STAGES for time in stamps[stage][number]]
         assert times == sorted(times)
     bench_program.check_graph(record, graph, warmup=2)
+    bench_program.check_overlap(record, overlap, warmup=2)
+    with pytest.raises(SystemExit, match="overlapped the next one"):
+        bench_program.check_overlap(record, not overlap, warmup=2)
     result = bench_program.analyze(record, warmup=2)
     part, taken = ("graph", 3.0) if graph else ("kernel", 0.25)
     assert result["stages"][part]["p50"] == pytest.approx(taken)
@@ -272,6 +278,7 @@ def test_a_turn_whose_frames_did_not_run_as_its_case_says_stops(
     [
         ([], ["send", "kernel", "run", "wait"]),
         (["--no-graph"], ["send", "kernel", "run", "wait"]),
+        (["--no-graph", "--no-overlap"], ["send", "kernel", "run", "wait"]),
         (["--cpu-preprocess"], ["copy_in", "run", "wait"]),
     ],
 )
@@ -293,6 +300,7 @@ def test_a_turn_runs_the_program_with_its_input_on_the_gpu_or_the_cpu(
     )
     monkeypatch.setattr(resample, "runs_on_gpu", resample.runs_on_gpu)
     monkeypatch.setattr(cuda_detector, "CudaDetector", CudaDetector)  # put back
+    monkeypatch.setattr(inference, "look_ahead", inference.look_ahead)
     done.clear()
 
     bench_program.child(
@@ -307,6 +315,7 @@ def test_a_turn_runs_the_program_with_its_input_on_the_gpu_or_the_cpu(
     record = json.loads((tmp_path / "record.json").read_text())
     assert len(record["stamps"]["preprocess"]) == FRAMES
     assert record["split"] == []
+    bench_program.check_overlap(record, "--no-overlap" not in flags, warmup=1)
 
 
 def test_the_measured_program_writes_what_the_program_writes(
@@ -457,7 +466,7 @@ def test_a_disturbed_turn_is_run_again_and_kept() -> None:
     turns = iter([["a game"], [], *[["a game"]] * 3])
 
     def take(name: str) -> dict[str, Any]:
-        return {"disturbed": next(turns), "program_ms": 1.0, "process_s": 1.0}
+        return {"disturbed": next(turns), "program_fps": 1.0, "process_s": 1.0}
 
     measured = bench_program.measure(["case"], 2, take)
 
@@ -523,6 +532,23 @@ def test_every_case_can_take_turns_without_graphs(tmp_path: Path) -> None:
     assert "--no-graph" in bench_program.child_command(cases[1], record)
 
 
+def test_every_case_can_take_turns_without_overlap(tmp_path: Path) -> None:
+    options = bench_program._arguments(
+        ["--run", "models/dfine_s.yaml", "a.engine", "--video", "v.mp4"]
+        + ["--save-video", "on", "--compare-no-overlap"]
+    )
+
+    cases = bench_program.make_cases(options, tmp_path)
+
+    assert [(case.name, case.overlap) for case in cases] == [
+        ("a v written", True),
+        ("a v written, no overlap", False),
+    ]
+    record = tmp_path / "r.json"
+    assert "--no-overlap" not in bench_program.child_command(cases[0], record)
+    assert "--no-overlap" in bench_program.child_command(cases[1], record)
+
+
 def test_every_case_can_take_turns_with_its_input_made_on_the_cpu(
     tmp_path: Path,
 ) -> None:
@@ -554,7 +580,7 @@ def test_the_command_runs_the_turns_and_writes_the_numbers(
     script = (
         "import json, sys, time\n"
         f"json.dump({record!r}, open(sys.argv[1], 'w'))\n"
-        "print('frames: 4; 22.0 ms a frame to detect, track and draw')\n"
+        "print('frames: 4; 22.0 frames a second')\n"
         "time.sleep(0.5)"
     )
 
@@ -582,7 +608,7 @@ def test_the_command_runs_the_turns_and_writes_the_numbers(
     one = report["cases"]["a v written"]
     assert one["summary"]["rounds_used"] == 2
     assert one["summary"]["throughput_fps"]["median"] == pytest.approx(100)
-    assert one["summary"]["program_ms"]["median"] == 22
+    assert one["summary"]["program_fps"]["median"] == 22
     assert one["summary"]["load_s"]["median"] == pytest.approx(0.75)
     assert one["rounds"][0]["result"]["stamps_ms"]["decode"][0] == [1000, 1002]
     assert "throughput, frames a second: 100.0" in capsys.readouterr().out
