@@ -100,6 +100,24 @@ def test_the_outputs_of_a_picture_stay_when_the_next_one_is_run(pair: Pair) -> N
     np.testing.assert_array_equal(scores, kept[1])
 
 
+@pytest.mark.parametrize("graph", [True, False])
+def test_a_picture_keeps_its_outputs_when_the_next_one_is_started(
+    pair: Pair, graph: bool
+) -> None:
+    detector = pair.graph if graph else pair.stepped
+    sizes = [SIZE, SIZE, SIZE, OTHER, OTHER, SIZE, OTHER, SIZE, SIZE]
+    pictures = [noise(*size, seed=seed) for seed, size in enumerate(sizes)]
+
+    started = [detector.start(picture) for picture in pictures]  # none is asked for
+
+    for picture, one in zip(pictures, started, strict=True):
+        boxes, scores, scale = one.outputs()
+        expected, expected_scale = preprocess(picture, MODEL)
+        assert scale == expected_scale
+        np.testing.assert_array_equal(boxes, (expected * 2).reshape(1, 12, 4))
+        np.testing.assert_array_equal(scores, (expected + 1).reshape(1, 12, 4))
+
+
 def test_after_a_capture_that_fails_the_engine_runs_without_graphs(
     pair: Pair, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

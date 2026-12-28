@@ -267,6 +267,7 @@ def timed_detector(
         def __init__(self, *arguments: Any) -> None:
             super().__init__(*arguments, graph=graph)
             self._marks = (make_marks or NoMarks)()
+            self._submitted = 0.0
 
         def _prepare(self, image: np.ndarray) -> Any:
             start = time.perf_counter()
@@ -274,12 +275,15 @@ def timed_detector(
             recorder.add("preprocess", start)
             return scale
 
-        def _infer(self) -> Any:
-            start = time.perf_counter()
+        def _submit(self) -> None:
+            self._submitted = time.perf_counter()
             if self.on_graph:  # the wait of the engine marks the end
                 self._marks.record(self._gpu_engine.stream)
-            outputs = super()._infer()
-            recorder.ran(start, self._marks)
+            super()._submit()
+
+        def _collect(self, scale: Any) -> Any:
+            outputs = super()._collect(scale)
+            recorder.ran(self._submitted, self._marks)
             recorder.graphed.append(self.on_graph)
             return outputs
 
