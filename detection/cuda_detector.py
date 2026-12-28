@@ -9,16 +9,23 @@ From the second picture of a size on, all of this work, from the copy of the pic
 to the GPU to the copies of the outputs back, is a CUDA graph (`detection.cuda_graph`)
 that is launched as one piece. A picture of another size is run step by step, and the
 graph is captured again if the next one has its size.
+
+`CudaDetector.start` queues the work of a picture and returns, so the host can do
+something else until it asks for the detections. There is memory for one picture:
+starting on the next one first waits for the outputs of the one before.
 """
 
 import logging
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from detection.detector import Engine, ModelDetector
+from detection.detector import Engine, ModelDetector, Outputs
 from detection.model import ModelSpec
 from detection.preprocess import Scale
+from tracking import Detections
 
 if TYPE_CHECKING:  # both need the CUDA packages
     from detection.cuda_graph import CudaGraph
@@ -55,10 +62,44 @@ class GpuEngine(Engine, Protocol):
         """Wait until the GPU has done everything that was queued."""
 
     def fetch(self) -> tuple[np.ndarray, np.ndarray]:
-        """Return `boxes` and `scores` as `copy_out` brought them."""
+        """Return `boxes` and `scores` as `copy_out` brought them, in new arrays."""
 
-    def read(self) -> tuple[np.ndarray, np.ndarray]:
-        """Wait for the last run and return `boxes` and `scores`."""
+
+class Started:
+    """Finds the objects in one image, on which a `CudaDetector` has started.
+
+    The outputs of the model are taken from the engine once: when they are asked for
+    here, or when the detector starts on another image, whichever is first.
+    """
+
+    def __init__(
+        self,
+        image: np.ndarray,
+        take: Callable[[], Outputs],
+        find: Callable[..., Detections],
+    ) -> None:
+        self._image, self._take, self._find = image, take, find
+        self._outputs: Outputs | Exception | None = None
+
+    def outputs(self) -> Outputs:
+        """Return the outputs of the model; wait for them if they are not there yet.
+
+        If the run failed, its error is raised every time.
+        """
+        if self._outputs is None:
+            try:
+                self._outputs = self._take()
+            except Exception as error:
+                self._outputs = error
+        if isinstance(self._outputs, Exception):
+            raise self._outputs
+        return self._outputs
+
+    def detect(self, image: np.ndarray) -> Detections:
+        """Return the detections in `image`, the one that this was started on."""
+        if image is not self._image:
+            raise ValueError("The detector was started on another image.")
+        return self._find(*self.outputs())
 
 
 class CudaDetector(ModelDetector):
@@ -98,14 +139,21 @@ class CudaDetector(ModelDetector):
         self._capturing = graph
         self._graph: CudaGraph | None = None  # of pictures of `_shape`
         self._shape: tuple[int, ...] | None = None  # of the picture before
+        self._running: Started | None = None  # its outputs are not taken yet
 
     @property
     def on_graph(self) -> bool:
         """Whether the last picture was run from a CUDA graph."""
         return self._graph is not None
 
-    def _run_model(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, Scale]:
-        """Return `boxes` and `scores` of the model for `image`, and its scale there."""
+    def start(self, image: np.ndarray) -> Started:
+        """Queue the work on `image` and return what gives its detections.
+
+        `image` is copied before the call returns, so it may be drawn on after it.
+        The outputs of the image before are taken first, so its detections can still
+        be asked for later; an error of its run is raised here too.
+        """
+        self.wait()  # the work below uses the same memory
         shape = np.shape(image)
         if shape != self._shape:
             # the graph goes before the memory that it works on is freed
@@ -113,9 +161,19 @@ class CudaDetector(ModelDetector):
         elif self._graph is None and self._capturing:
             self._graph = self._capture()
         scale = self._prepare(image)
-        boxes, scores = self._infer()
+        self._submit()
         self._shape = shape
-        return boxes, scores, scale
+        self._running = Started(image, partial(self._collect, scale), self._found)
+        return self._running
+
+    def wait(self) -> None:
+        """Wait until nothing that was started is still running."""
+        if self._running is not None:
+            self._running.outputs()
+
+    def _run_model(self, image: np.ndarray) -> Outputs:
+        """Return `boxes` and `scores` of the model for `image`, and its scale there."""
+        return self.start(image).outputs()
 
     def _prepare(self, image: np.ndarray) -> Scale:
         """Do what the host does before the engine runs on `image`."""
@@ -123,14 +181,22 @@ class CudaDetector(ModelDetector):
             return self._preprocessor.submit(image)  # queued, not waited for
         return self._preprocessor.stage(image)  # the graph sends it
 
-    def _infer(self) -> tuple[np.ndarray, np.ndarray]:
-        """Run the engine on what `_prepare` left and return its outputs."""
+    def _submit(self) -> None:
+        """Queue the run of the engine on what `_prepare` left; do not wait."""
         if self._graph is None:
             self._gpu_engine.submit()
-            return self._gpu_engine.read()
-        self._graph.launch()
-        self._gpu_engine.wait()
-        return self._gpu_engine.fetch()
+            self._gpu_engine.copy_out()
+        else:
+            self._graph.launch()
+
+    def _collect(self, scale: Scale) -> Outputs:
+        """Wait for the run that `_submit` queued and return its outputs."""
+        try:
+            self._gpu_engine.wait()
+        finally:
+            self._running = None
+        boxes, scores = self._gpu_engine.fetch()
+        return boxes, scores, scale
 
     def _queue(self) -> None:
         """Queue all the work of a frame on the GPU; what a graph holds."""

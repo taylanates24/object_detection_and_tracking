@@ -9,6 +9,8 @@ from detection.postprocess import Selection, postprocess
 from detection.preprocess import Scale, preprocess
 from tracking import Detections
 
+Outputs = tuple[np.ndarray, np.ndarray, Scale]  # boxes, scores, scale of the image
+
 
 class Engine(Protocol):
     """Runs one exported model."""
@@ -47,7 +49,10 @@ class ModelDetector:
 
     def detect(self, image: np.ndarray) -> Detections:
         """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
-        boxes, scores, scale = self._run_model(image)
+        return self._found(*self._run_model(image))
+
+    def _found(self, boxes: np.ndarray, scores: np.ndarray, scale: Scale) -> Detections:
+        """Return the detections in the outputs of the model for one image."""
         if scores.shape[-1] != len(self.class_names):
             raise ValueError(
                 f"The model gives {scores.shape[-1]} scores for a box and its "
@@ -55,7 +60,7 @@ class ModelDetector:
             )
         return postprocess(boxes[0], scores[0], scale, self._selection)
 
-    def _run_model(self, image: np.ndarray) -> tuple[np.ndarray, np.ndarray, Scale]:
+    def _run_model(self, image: np.ndarray) -> Outputs:
         """Return `boxes` and `scores` of the model for `image`, and its scale there.
 
         This is all of `detect` that depends on where the input of the model is

@@ -19,9 +19,25 @@ from detection.preprocess import Scale
 
 MODEL = ModelSpec(("car",), 32, 64, "stretch", None, "rgb", 255, None, "pil")
 # what is done for one picture: without a graph, at its capture, and from it
-STEP_BY_STEP = ["prepare", "run", "read"]
+STEP_BY_STEP = ["prepare", "run", "copy out", "wait"]
 CAPTURE = ["capture", "queue", "run", "copy out", "captured"]
 FROM_GRAPH = ["stage", "launch", "wait"]
+
+
+class Gpu:
+    """The memory for one picture: a run writes over the outputs of the one before."""
+
+    def __init__(self) -> None:
+        self.picture = 0  # the shade of the one that was prepared
+        self.boxes = np.zeros((1, 1, 4), np.float32)
+
+    def run(self) -> None:
+        """Find one car, as many pixels further right as the picture is bright."""
+        left = 8 + self.picture
+        self.boxes[:] = [left, 4, left + 32, 28]
+
+
+gpu = Gpu()
 
 
 class Engine:
@@ -36,11 +52,13 @@ class Engine:
         self.log = [] if log is None else log
 
     def __call__(self, images: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        gpu.picture = 0
         self.submit()
-        return self.read()
+        return self.fetch()
 
     def submit(self) -> None:
         self.log.append("run")
+        gpu.run()
 
     def copy_out(self) -> None:
         self.log.append("copy out")
@@ -48,13 +66,8 @@ class Engine:
     def wait(self) -> None:
         self.log.append("wait")
 
-    def read(self) -> tuple[np.ndarray, np.ndarray]:
-        self.log.append("read")
-        return self.fetch()
-
     def fetch(self) -> tuple[np.ndarray, np.ndarray]:
-        boxes = np.array([[[8, 4, 40, 28]]], np.float32)
-        return boxes, np.array([[[0.9]]], np.float32)
+        return gpu.boxes.copy(), np.array([[[0.9]]], np.float32)
 
 
 @pytest.fixture
@@ -78,6 +91,7 @@ def log(monkeypatch: pytest.MonkeyPatch) -> list:
             done.append("queue")
 
         def _scale(self, image: np.ndarray) -> Scale:
+            gpu.picture = int(image[0, 0, 0])
             height, width = image.shape[:2]
             return Scale(64 / width, 32 / height)
 
@@ -92,6 +106,7 @@ def log(monkeypatch: pytest.MonkeyPatch) -> list:
 
         def launch(self) -> None:
             done.append("launch")
+            gpu.run()
 
         def __del__(self) -> None:
             done.append("destroy")
@@ -188,6 +203,112 @@ def test_a_capture_that_fails_is_said_once_and_the_work_goes_on(
     assert done == [STEP_BY_STEP] * 4 and not detector.on_graph
     (warning,) = caplog.records
     assert "cudaErrorStreamCaptureInvalidated" in warning.getMessage()
+
+
+def _pictures(*shades: int) -> list[np.ndarray]:
+    """Pictures of the size of the input, in each of which the car is elsewhere."""
+    return [np.full((32, 64, 3), shade, np.uint8) for shade in shades]
+
+
+def test_the_work_is_queued_at_the_start_and_waited_for_when_asked(log: list) -> None:
+    detector = CudaDetector(MODEL, Engine(log), 0.4)
+    first, second = _pictures(0, 1)
+    log.clear()
+
+    started = detector.start(first)
+    assert log == STEP_BY_STEP[:-1]  # nothing is waited for
+    started.detect(first)
+    assert log == STEP_BY_STEP
+
+    log.clear()
+    started = detector.start(second)
+    assert log == CAPTURE + FROM_GRAPH[:-1]
+    started.detect(second)
+    assert log == CAPTURE + FROM_GRAPH
+
+
+@pytest.mark.parametrize("graph", [True, False])
+def test_an_image_keeps_its_detections_when_the_next_one_is_started(
+    log: list, graph: bool
+) -> None:
+    detector = CudaDetector(MODEL, Engine(log), 0.4, graph=graph)
+    images = _pictures(0, 3, 5, 9, 14)
+    expected = [detector.detect(image).boxes.tolist() for image in images]
+    assert [boxes[0][1] for boxes in expected] == [8, 11, 13, 17, 22]
+
+    found = []
+    before = detector.start(images[0])
+    for number, image in enumerate(images[1:]):
+        after = detector.start(image)
+        found.append(before.detect(images[number]).boxes.tolist())
+        before = after
+    found.append(before.detect(images[-1]).boxes.tolist())
+
+    assert found == expected
+
+
+def test_the_outputs_before_are_taken_before_the_memory_is_touched(log: list) -> None:
+    detector = CudaDetector(MODEL, Engine(log), 0.4)
+    _detect(detector, log)
+    first = np.zeros((64, 128, 3), np.uint8)
+    started = detector.start(first)  # from the graph
+    log.clear()
+
+    detector.start(np.zeros((128, 256, 3), np.uint8))
+
+    assert log == ["wait", "destroy", *STEP_BY_STEP[:-1]]
+    started.detect(first)
+    assert log.count("wait") == 1  # not waited for again
+
+
+def test_an_image_may_be_drawn_on_once_the_detector_has_started(log: list) -> None:
+    detector = CudaDetector(MODEL, Engine(log), 0.4)
+    (image,) = _pictures(3)
+
+    started = detector.start(image)
+    image[:] = 200
+
+    assert started.detect(image).boxes[0, 1] == 11
+
+
+def test_the_detections_of_another_image_are_not_given(log: list) -> None:
+    first, second = _pictures(0, 1)
+    started = CudaDetector(MODEL, Engine(log), 0.4).start(first)
+
+    with pytest.raises(ValueError, match="another image"):
+        started.detect(second)
+
+
+def test_an_error_of_a_run_is_the_error_of_its_image(log: list) -> None:
+    class Broken(Engine):
+        def wait(self) -> None:
+            super().wait()
+            if self.log.count("wait") == 1:
+                raise RuntimeError("the run failed")
+
+    engine = Broken(log)
+    detector = CudaDetector(MODEL, engine, 0.4)
+    first, second = _pictures(0, 1)
+    started = detector.start(first)
+
+    with pytest.raises(RuntimeError, match="the run failed"):
+        detector.start(second)
+    with pytest.raises(RuntimeError, match="the run failed"):
+        started.detect(first)  # not what the memory holds now
+
+    assert detector.detect(second).boxes[0, 1] == 9  # the detector can go on
+
+
+def test_waiting_ends_what_was_started(log: list) -> None:
+    detector = CudaDetector(MODEL, Engine(log), 0.4)
+    detector.wait()  # nothing to wait for
+    assert "wait" not in log
+
+    detector.start(_pictures(0)[0])
+    detector.wait()
+    detector.wait()
+
+    assert log.count("wait") == 1
 
 
 @pytest.mark.parametrize(
