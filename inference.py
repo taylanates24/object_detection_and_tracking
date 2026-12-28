@@ -6,8 +6,9 @@ python inference.py --infer_cfg inference.yaml
 import argparse
 import logging
 import time
-from collections.abc import Callable, Sequence
-from typing import Protocol
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
+from contextlib import closing, suppress
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -19,13 +20,36 @@ from video import check_output, open_output, open_video
 log = logging.getLogger(__name__)
 
 
-class Detector(Protocol):
-    """Finds the objects in one image."""
-
-    class_names: tuple[str, ...]  # the name of every label
+class Finder(Protocol):
+    """Finds the objects in an image."""
 
     def detect(self, image: np.ndarray) -> Detections:
         """Return boxes as y1, x1, y2, x2 in pixels, with their scores and labels."""
+
+
+class Detector(Finder, Protocol):
+    """Finds the objects in one image after the other."""
+
+    class_names: tuple[str, ...]  # the name of every label
+
+
+@runtime_checkable
+class EarlyDetector(Detector, Protocol):
+    """A detector that works on an image while the program does something else."""
+
+    def start(self, image: np.ndarray) -> Finder:
+        """Begin the work on `image`; what is returned finds the objects in it.
+
+        `image` may be changed after the call, and the next one may be started before
+        the detections of this one are asked for.
+        """
+
+    def wait(self) -> None:
+        """Wait until nothing that was started is still running."""
+
+
+# a frame, and what finds the objects in it, or None if it is skipped
+Work = tuple[np.ndarray, Finder | None]
 
 
 def load_detector(config: DetectorConfig) -> Detector:
@@ -53,14 +77,66 @@ def load_detector(config: DetectorConfig) -> Detector:
     return CudaDetector(model, engine, config.score_thr)
 
 
+def start_on_each(
+    frames: Iterable[np.ndarray],
+    detector: Detector,
+    detects_on: Callable[[int], bool],
+) -> Generator[Work, None, None]:
+    """Yield every frame with what finds its objects.
+
+    An `EarlyDetector` has started on the frame by then, and nothing of it is still
+    running once this is closed.
+
+    Args:
+        frames: In the order of the video, each in memory of its own.
+        detector: The detection module.
+        detects_on: Whether the detector runs on the frame of a number; the others
+            are skipped.
+    """
+    early = detector if isinstance(detector, EarlyDetector) else None
+    try:
+        for number, frame in enumerate(frames):
+            if not detects_on(number):
+                yield frame, None
+            else:
+                yield frame, early.start(frame) if early else detector
+    finally:
+        if early:
+            with suppress(Exception):  # it belongs to a frame that nobody asks for
+                early.wait()
+
+
+def look_ahead[Item](items: Iterator[Item]) -> Iterator[Item]:
+    """Yield the items in their order, each once the next one has been made.
+
+    An error in making an item is raised after the items before it were yielded.
+    """
+    try:
+        item = next(items)
+    except StopIteration:
+        return
+    while True:
+        try:
+            following = next(items)
+        except StopIteration:
+            yield item
+            return
+        except Exception:
+            yield item
+            raise
+        yield item
+        item = following
+
+
 def process_frame(
-    image: np.ndarray, detector: Detector | None, tracker: Tracker, dt: float
+    image: np.ndarray, detector: Finder | None, tracker: Tracker, dt: float
 ) -> Tracks:
     """Detect the objects in a frame, unless it is skipped, and track them.
 
     Args:
         image: The frame.
-        detector: The detection module, or None on a skipped frame.
+        detector: The detection module, or what it returned when it was started on
+            this frame. None on a skipped frame.
         tracker: Keeps the tracks from frame to frame of one video.
         dt: Seconds since the frame before.
 
@@ -77,12 +153,11 @@ def report(frames: int, expected: int, seconds: float, dropped: int) -> None:
     Args:
         frames: The number of frames that were read.
         expected: The number of frames that the header of the video states.
-        seconds: Spent to detect, track and draw, without reading and writing.
+        seconds: Spent on the frames, from reading the first to writing the last.
         dropped: Detections that the tracker could not use.
     """
     if frames:
-        each = 1000 * seconds / frames
-        log.info("frames: %d; %.1f ms a frame to detect, track and draw", frames, each)
+        log.info("frames: %d; %.1f frames a second", frames, frames / seconds)
     else:
         log.warning("no frame could be read")
     if frames < expected:
@@ -101,6 +176,10 @@ def report(frames: int, expected: int, seconds: float, dropped: int) -> None:
 def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     """Track the objects of the input video and write the output video.
 
+    An `EarlyDetector` works on a frame while the one before it is tracked, drawn and
+    written and the one after it is read. The frames are tracked and written in their
+    order, and up to an error all frames before it.
+
     Args:
         config: What the config file says.
         load: Returns the detector. A model takes long to load, so it is called after
@@ -109,20 +188,23 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     """
     settings = config.tracking
     tracker = Tracker(settings.tracker)
-    frames, seconds = 0, 0.0
+    frames = 0
     with open_video(config.input_video) as video:
         check_output(config.output_video, config.input_video)
         detector = load(config.detector)
         with open_output(config.output_video, video) as output:
-            for number, frame in enumerate(video.frames()):
-                start = time.perf_counter()
-                found_by = detector if settings.detects_on(number) else None
-                tracks = process_frame(frame, found_by, tracker, 1 / video.fps)
-                shown = tracks.visible(settings.keep_lost)
-                draw_tracks(frame, shown, detector.class_names)
-                seconds += time.perf_counter() - start
-                output.write(frame)
-                frames = number + 1
+            start = time.perf_counter()
+            work = start_on_each(video.frames(), detector, settings.detects_on)
+            with closing(work):
+                early = isinstance(detector, EarlyDetector)
+                ahead = look_ahead(work) if early else work
+                for frame, found_by in ahead:
+                    tracks = process_frame(frame, found_by, tracker, 1 / video.fps)
+                    shown = tracks.visible(settings.keep_lost)
+                    draw_tracks(frame, shown, detector.class_names)
+                    output.write(frame)
+                    frames += 1
+            seconds = time.perf_counter() - start
     report(frames, video.frame_count, seconds, tracker.dropped_detections)
 
 

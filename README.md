@@ -80,13 +80,15 @@ class MyDetector:
 run(read_config("inference.yaml"), lambda section: MyDetector())
 ```
 
+A detector that can work on a frame while the program tracks and draws the one before it may also have the methods `start` and `wait` of `EarlyDetector`, in the same file. The program then uses them, and the tracks stay the same.
+
 The three keys of the `detector` section, `model`, `engine` and `score_thr`, must be in the file even if your detector does not use them.
 
 ### The program
 
 `inference.py` reads `inference.yaml`, detects and tracks the objects of the input video and, with `save_video: true`, writes a video of the same size and frame rate. Every box is drawn with its class, the id of its track and its score; the colour follows the id, so an object that changes its id changes its colour (ten colours, then they start over). Sound is not copied.
 
-The program stops with a message before it loads the model if a key of the config file is unknown, missing or of the wrong type, if the input video cannot be opened, or if the output could not be written: the folder is not there, there is no right to write, or the output is the input video. At the end it logs how many frames it read and the mean time to detect, track and draw one, and it warns about detections that the tracker could not use and about a video that ended before the number of frames its header states.
+The program stops with a message before it loads the model if a key of the config file is unknown, missing or of the wrong type, if the input video cannot be opened, or if the output could not be written: the folder is not there, there is no right to write, or the output is the input video. At the end it logs how many frames it read and how many it finished a second, with reading and writing, and it warns about detections that the tracker could not use and about a video that ended before the number of frames its header states.
 
 Run as a script, the program uses TensorRT:
 
@@ -274,7 +276,7 @@ python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
     --video video.mp4 --rounds 5 --output result.json
 ```
 
-With `--compare-cpu` every case also takes turns with the input prepared on the CPU. With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
+With `--compare-cpu` every case also takes turns with the input prepared on the CPU, and with `--compare-no-overlap` with each frame finished before the next one is read. With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
 
 ## Project structure
 

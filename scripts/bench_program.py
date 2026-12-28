@@ -25,6 +25,12 @@ and the events give the time of the whole graph, not of its parts. With
 `--compare-no-graph` every case also takes turns without graphs. A turn whose frames
 after the warm-up are not all run as its case says stops the measurement.
 
+The program lets the GPU work on a frame while it tracks, draws and writes the one
+before. The stages of a frame are then noted as they ran, with those of other frames
+in between. With `--compare-no-overlap` every case also takes turns in which each frame
+is finished before the next one is read; this too is checked in the frames after the
+warm-up.
+
 Latency is the time from the start of the decoding of a frame to the end of its last
 stage; "queued" is the part of it in which no stage of the frame ran, and "to_tracks" is
 the time from the frame in memory to its tracks. Throughput is the number of frames
@@ -89,7 +95,7 @@ SPLITS = {
     4: ("copy_to_gpu", "kernel", "model", "copy_from_gpu"),
 }
 VARIANTS = ("program", "timers", "events", "sampled")  # of --cost
-PROGRAM_LINE = re.compile(r"frames: (\d+); ([\d.]+) ms a frame")
+PROGRAM_LINE = re.compile(r"frames: (\d+); ([\d.]+) frames a second")
 POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
 # one reading is noisy, and the first ones still see PowerShell start: wait, then take
 # the median of five
@@ -412,6 +418,7 @@ def child(arguments: Sequence[str]) -> None:
     parser.add_argument("--no-events", action="store_true")
     parser.add_argument("--cpu-preprocess", action="store_true")
     parser.add_argument("--no-graph", action="store_true")
+    parser.add_argument("--no-overlap", action="store_true")
     options = parser.parse_args(arguments)
     recorder = Recorder()
     start = time.perf_counter()
@@ -429,6 +436,8 @@ def child(arguments: Sequence[str]) -> None:
     cuda_detector.CudaDetector = detector  # type: ignore[assignment, misc]
     if options.cpu_preprocess:  # the program chooses the CPU then
         resample.runs_on_gpu = lambda model: False
+    if options.no_overlap:  # a frame is then asked for as soon as it is started
+        inference.look_ahead = iter  # type: ignore[assignment]
     record = run_program(options.config, recorder)
     options.record.write_text(json.dumps({**record, "import_s": imported}))
 
@@ -544,6 +553,24 @@ def check_graph(record: dict[str, Any], graph: bool, warmup: int) -> None:
         )
 
 
+def check_overlap(record: dict[str, Any], overlap: bool, warmup: int) -> None:
+    """Stop unless the frames after the warm-up overlapped as `overlap` says.
+
+    A frame overlaps the next one if that is submitted before the outputs of the
+    frame are turned into detections. Only a `CudaDetector` can do this.
+    """
+    if not record.get("graphed"):
+        return
+    submitted = [start for start, _ in record["stamps"]["submit"][warmup + 1 :]]
+    used = [start for start, _ in record["stamps"]["postprocess"][warmup:-1]]
+    overlapped = sum(a < b for a, b in zip(submitted, used, strict=True))
+    if overlapped != (len(used) if overlap else 0):
+        raise SystemExit(
+            f"{overlapped} of {len(used)} frames after the warm-up overlapped the next "
+            f"one; {'all' if overlap else 'none'} of them should have."
+        )
+
+
 def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
     """Sum up what one run of the program noted.
 
@@ -631,7 +658,7 @@ def summary(rounds: list[dict[str, Any]]) -> dict[str, Any]:
         "rounds_disturbed": sum(bool(one["disturbed"]) for one in rounds),
         **combine(results),
         "resources": combine([one["resources"] for one in clean]),
-        "program_ms": combine([one["program_ms"] for one in clean]),
+        "program_fps": combine([one["program_fps"] for one in clean]),
     }
 
 
@@ -700,6 +727,7 @@ class Case(NamedTuple):
     output: str | None  # the video it writes
     cpu: bool = False  # the input is made on the CPU even if it could be on the GPU
     graph: bool = True  # an input made on the GPU may be run from a CUDA graph
+    overlap: bool = True  # the GPU may work on a frame during the one before
 
 
 def wait_until_free(plan: Plan) -> dict[str, Any]:
@@ -722,10 +750,12 @@ def child_command(case: Case, record: Path, events: bool = True) -> list[str]:
         command.append("--cpu-preprocess")
     if not case.graph:
         command.append("--no-graph")
+    if not case.overlap:
+        command.append("--no-overlap")
     return command if events else [*command, "--no-events"]
 
 
-def _program_ms(log: str) -> float:
+def _program_fps(log: str) -> float:
     """Return the number of the line that the program logs at its end."""
     found = PROGRAM_LINE.search(log)
     if not found:
@@ -742,6 +772,7 @@ def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
         raise SystemExit(f"{case.name} failed:\n{log.read_text()[-3000:]}")
     record = json.loads(record_path.read_text())
     check_graph(record, case.graph, plan.warmup)
+    check_overlap(record, case.overlap, plan.warmup)
     result = analyze(record, plan.warmup)
     result["load_s"] = result.get("load_s", 0) + record["import_s"]
     origin = record["run"][0]
@@ -760,7 +791,7 @@ def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
         disturbed.append(f"others used {others:.1f} CPUs during the turn")
     return {
         "disturbed": disturbed,
-        "program_ms": _program_ms(log.read_text()),
+        "program_fps": _program_fps(log.read_text()),
         "result": result,
         "resources": resources,
         "before": before,
@@ -793,12 +824,12 @@ def measure(
 
 def _line(name: str, one: dict[str, Any]) -> str:
     """Say in one line what a turn measured."""
-    text = f"round {one['round']} {name}: program {one['program_ms']:.1f} ms a frame"
+    text = f"round {one['round']} {name}: {one['program_fps']:.1f} frames a second"
     if "result" in one:
         result = one["result"]
         text += (
             f", latency p50 {result['latency']['p50']:.2f} ms, "
-            f"{result['throughput_fps']:.1f} frames a second, unexplained "
+            f"{result['throughput_fps']:.1f} after the warm-up, unexplained "
             f"{100 * result['unexplained']['share']:.1f}%"
         )
     else:
@@ -852,7 +883,7 @@ def cost_turn(case: Case, plan: Plan, folder: Path, variant: str) -> dict[str, A
         _plain_run(command, log)
     seconds = time.perf_counter() - start
     program = folder / "program.mp4"
-    one: dict[str, Any] = {"program_ms": _program_ms(log.read_text())}
+    one: dict[str, Any] = {"program_fps": _program_fps(log.read_text())}
     one["process_s"] = seconds
     if variant == "program":
         Path(case.output).replace(program)
@@ -871,7 +902,7 @@ def measure_cost(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
     for name, ran in measured.items():
         clean = [one for one in ran if not one["disturbed"]] or ran
         joined[name] = combine(
-            [{k: one[k] for k in ("program_ms", "process_s")} for one in clean]
+            [{k: one[k] for k in ("program_fps", "process_s")} for one in clean]
         )
     same = all(one.get("same_video", True) for ran in measured.values() for one in ran)
     return {
@@ -928,6 +959,9 @@ def make_cases(options: argparse.Namespace, folder: Path) -> list[Case]:
                 path.write_text(yaml.safe_dump(config))
                 case = Case(name, str(path), output if save else None)
                 cases.append(case)
+                if options.compare_no_overlap:
+                    other = case._replace(name=f"{name}, no overlap", overlap=False)
+                    cases.append(other)
                 if options.compare_no_graph:
                     other = case._replace(name=f"{name}, no graph", graph=False)
                     cases.append(other)
@@ -997,6 +1031,11 @@ def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
         "--compare-no-graph",
         action="store_true",
         help="run every case also without CUDA graphs, in turns",
+    )
+    parser.add_argument(
+        "--compare-no-overlap",
+        action="store_true",
+        help="run every case also with each frame finished before the next, in turns",
     )
     parser.add_argument(
         "--no-events",
