@@ -267,7 +267,7 @@ A [closed pull request](https://github.com/taylanates24/object_detection_and_tra
 
 The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
-`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the work of the GPU into the copy to the GPU, the kernel that prepares the input if the program uses one, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the latency that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
+`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the work of the GPU into the copy to the GPU, the kernel that prepares the input if the program uses one, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the time that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
 
 ```bash
 python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
