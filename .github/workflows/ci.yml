@@ -113,6 +113,61 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m pytest -rs
 
+  # The C++ version, the parts that need no GPU. The GPU parts need the headers of CUDA
+  # and TensorRT, so they are built and tested on a machine that has them.
+  cpp:
+    name: cpp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
+
+      - name: Install the Python version, which the tests compare with
+        id: install
+        run: python -m pip install -r requirements-dev.txt -c constraints.txt
+
+      - name: Format
+        run: git ls-files -z 'cpp/*.h' 'cpp/*.cpp' | xargs -0 clang-format-18 --dry-run --Werror
+
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: cpp
+        run: |
+          for preset in cpu cpu-sanitize; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset"
+          done
+
+      - name: clang-tidy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: cpp
+        run: run-clang-tidy-18 -quiet -p build/cpu
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          SORT_CPP_TOOLS: ${{ github.workspace }}/cpp/build/cpu
+        run: python -m pytest tests/cpp -rs
+
+      - name: Tests with AddressSanitizer and UndefinedBehaviorSanitizer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          SORT_CPP_TOOLS: ${{ github.workspace }}/cpp/build/cpu-sanitize
+        run: python -m pytest tests/cpp -rs
+
   # The golden files of the trained model. The model is downloaded from the release and
   # checked against its recorded checksum; its own licence, stated with the release,
   # does not allow commercial use.
