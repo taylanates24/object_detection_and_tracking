@@ -22,16 +22,43 @@ if(SORT_SANITIZE)
     sort_options INTERFACE -fsanitize=address,undefined -fno-sanitize-recover=all
                            -fno-omit-frame-pointer)
   target_link_options(sort_options INTERFACE -fsanitize=address,undefined)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL GNU)
+    # With sanitizers GCC warns about the inside of std::regex, without a reason.
+    target_compile_options(sort_options INTERFACE -Wno-maybe-uninitialized)
+  endif()
 endif()
 
+# To build without the download, unpack it and give -DFETCHCONTENT_SOURCE_DIR_YAML-CPP.
+include(FetchContent)
+FetchContent_Declare(
+  yaml-cpp
+  URL https://github.com/jbeder/yaml-cpp/archive/refs/tags/yaml-cpp-0.9.0.tar.gz
+  URL_HASH SHA256=25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a
+  EXCLUDE_FROM_ALL SYSTEM)
+set(YAML_CPP_BUILD_CONTRIB OFF)
+set(YAML_CPP_BUILD_TOOLS OFF)
+FetchContent_MakeAvailable(yaml-cpp)
+set_target_properties(yaml-cpp PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
+
 # The parts that need no GPU.
-add_library(sort_cpu STATIC src/assignment.cpp src/kalman.cpp src/matching.cpp
-                            src/postprocess.cpp src/resample.cpp src/tracker.cpp)
+add_library(
+  sort_cpu STATIC
+  src/assignment.cpp
+  src/config.cpp
+  src/config_checks.cpp
+  src/kalman.cpp
+  src/matching.cpp
+  src/model.cpp
+  src/postprocess.cpp
+  src/resample.cpp
+  src/tracker.cpp
+  src/yaml_scalar.cpp
+  src/yaml_value.cpp)
 target_include_directories(sort_cpu PUBLIC src)
-target_link_libraries(sort_cpu PUBLIC sort_options)
+target_link_libraries(sort_cpu PUBLIC sort_options yaml-cpp::yaml-cpp)
 
 # The programs that tests/cpp calls, in the build directory itself.
-foreach(tool assign postprocess resize_on_cpu track weights)
+foreach(tool assign postprocess read_config resize_on_cpu track weights)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
