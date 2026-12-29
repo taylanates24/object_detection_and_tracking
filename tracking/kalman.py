@@ -10,6 +10,11 @@ and the same for the four parts of a box: R is the identity, so the measurement 
 is the unit in which the rest is given. Noise relative to the box size, as in BoT-SORT
 (eqs. 3 and 4), was tried and not taken: on the synthetic scenes it made no difference
 to the total scores.
+
+The four parts start equally uncertain, get the same noise and are always measured
+together. So the 8x8 covariance of a box would hold one 2x2 matrix, of a part and its
+velocity, four times and zeros between the parts. Only that matrix is kept, and the
+matrix products of the filter are written out for it.
 """
 
 from dataclasses import dataclass
@@ -18,7 +23,6 @@ from typing import NamedTuple
 import numpy as np
 
 MIN_SIZE = 1.0  # pixels; a predicted box is never lower or thinner
-MEASURE = np.eye(4, 8)  # H: a detection shows the centre and the size
 
 
 @dataclass(frozen=True)
@@ -44,7 +48,8 @@ class States(NamedTuple):
     """One row per box."""
 
     mean: np.ndarray  # (n, 8)
-    covariance: np.ndarray  # (n, 8, 8), in units of the measurement variance
+    # (n, 2, 2), of every part and its velocity, in units of the measurement variance
+    covariance: np.ndarray
 
 
 def _centre_and_size(boxes: np.ndarray) -> np.ndarray:
@@ -58,25 +63,12 @@ def boxes_of(states: States) -> np.ndarray:
     return np.hstack([centre - size / 2, centre + size / 2])
 
 
-def _every_part(matrix: np.ndarray) -> np.ndarray:
-    """Turn a 2x2 matrix of a position and its velocity into the 8x8 one of a box."""
-    blocks: np.ndarray = np.kron(matrix, np.eye(4))
-    return blocks
-
-
 def start(boxes: np.ndarray, noise: MotionNoise) -> States:
     """Return the states of boxes seen for the first time, with unknown velocity."""
     measured = _centre_and_size(boxes)
     mean = np.hstack([measured, np.zeros_like(measured)])
-    first = _every_part(np.diag([1.0, noise.initial_speed**2]))
+    first = np.diag([1.0, noise.initial_speed**2])
     return States(mean, np.tile(first, (len(boxes), 1, 1)))
-
-
-def _transition(dt: float) -> np.ndarray:
-    """F: every position moves on by its velocity times dt."""
-    matrix = np.eye(8)
-    matrix[:4, 4:] = dt * np.eye(4)
-    return matrix
 
 
 def _process_noise(dt: float, noise: MotionNoise) -> np.ndarray:
@@ -91,7 +83,7 @@ def _process_noise(dt: float, noise: MotionNoise) -> np.ndarray:
     intensity = noise.acceleration**2
     position = intensity * dt**3 / 3 + noise.drift**2 * dt
     cross = intensity * dt**2 / 2
-    return _every_part(np.array([[position, cross], [cross, intensity * dt]]))
+    return np.array([[position, cross], [cross, intensity * dt]])
 
 
 def _stop_at_min_size(mean: np.ndarray) -> np.ndarray:
@@ -103,22 +95,36 @@ def _stop_at_min_size(mean: np.ndarray) -> np.ndarray:
     return mean
 
 
+def _moved_covariance(covariance: np.ndarray, dt: float) -> np.ndarray:
+    """F P F' with F = [[1, dt], [0, 1]]: a part moves on by its velocity times dt."""
+    position, cross, speed = (covariance[:, i, j] for i, j in ((0, 0), (0, 1), (1, 1)))
+    moved_cross = cross + dt * speed
+    moved = np.empty_like(covariance)
+    moved[:, 0, 0] = position + dt * (cross + moved_cross)
+    moved[:, 0, 1] = moved[:, 1, 0] = moved_cross
+    moved[:, 1, 1] = speed
+    return moved
+
+
 def predict(states: States, dt: float, noise: MotionNoise) -> States:
     """Move every state dt seconds ahead."""
-    transition = _transition(dt)
-    mean = _stop_at_min_size(states.mean @ transition.T)
-    covariance = transition @ states.covariance @ transition.T
-    return States(mean, covariance + _process_noise(dt, noise))
+    mean = states.mean.copy()
+    mean[:, :4] += dt * mean[:, 4:]
+    covariance = _moved_covariance(states.covariance, dt) + _process_noise(dt, noise)
+    return States(_stop_at_min_size(mean), covariance)
 
 
 def _updated(states: States, boxes: np.ndarray) -> States:
-    """The Kalman update of every state with its detected box."""
-    projected = MEASURE @ states.covariance  # H P
-    total = projected @ MEASURE.T + np.eye(4)  # S = H P H' + R, and R is the identity
-    gain = np.linalg.solve(total, projected).transpose(0, 2, 1)  # K = P H' S^-1
-    difference = _centre_and_size(boxes) - states.mean @ MEASURE.T
-    mean = states.mean + (gain @ difference[:, :, None])[:, :, 0]
-    covariance = states.covariance - gain @ projected  # (I - K H) P
+    """The Kalman update of every state with its detected box.
+
+    A detection shows the part and not its velocity: H = [1, 0]. So the innovation
+    covariance S = H P H' + R is one number, and no equations have to be solved.
+    """
+    projected = states.covariance[:, 0]  # H P
+    gain = projected / (projected[:, :1] + 1)  # K = P H' S^-1, and R is 1
+    difference = _centre_and_size(boxes) - states.mean[:, :4]
+    mean = states.mean + np.hstack([gain[:, :1] * difference, gain[:, 1:] * difference])
+    covariance = states.covariance - gain[:, :, None] * projected[:, None]  # P - K H P
     return States(mean, covariance)
 
 

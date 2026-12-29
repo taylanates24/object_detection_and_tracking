@@ -7,6 +7,7 @@ from tracking import kalman
 from tracking.kalman import MIN_SIZE, MotionNoise, States
 
 NOISE = MotionNoise()
+EVERY_PART = np.eye(4)  # the four parts of a box do not depend on each other
 
 
 def _random_boxes(rng: np.random.RandomState, count: int) -> np.ndarray:
@@ -38,7 +39,7 @@ def test_the_first_uncertainty_is_one_measurement_and_the_initial_speed() -> Non
     """The same for every part of every box, whatever its size."""
     states = kalman.start(np.array([[0.0, 0.0, 40.0, 60.0], [0, 0, 4, 6]]), NOISE)
 
-    expected = np.diag([1.0] * 4 + [NOISE.initial_speed**2] * 4)
+    expected = np.diag([1.0, NOISE.initial_speed**2])
     np.testing.assert_array_equal(states.covariance, [expected, expected])
 
 
@@ -51,23 +52,20 @@ def test_predict_moves_every_part_by_its_velocity() -> None:
     np.testing.assert_allclose(moved.mean[:, :4], np.maximum(expected, MIN_SIZE))
 
 
-def test_process_noise_of_one_axis() -> None:
+def test_process_noise_of_every_part() -> None:
     """Q = q [[t^3/3, t^2/2], [t^2/2, t]] plus the random walk of the position."""
     states = kalman.start(np.array([[0.0, 0.0, 40.0, 60.0]]), NOISE)
-    still = states._replace(covariance=np.zeros((1, 8, 8)))
+    still = states._replace(covariance=np.zeros((1, 2, 2)))
 
     covariance = kalman.predict(still, 2.0, NOISE).covariance[0]
 
     intensity = NOISE.acceleration**2
     walk = NOISE.drift**2
-    for axis in range(4):
-        part = covariance[np.ix_([axis, axis + 4], [axis, axis + 4])]
-        expected = [
-            [intensity * 8 / 3 + walk * 2, intensity * 2],
-            [intensity * 2, intensity * 2],
-        ]
-        np.testing.assert_allclose(part, expected)
-    assert np.count_nonzero(covariance) == 16  # no term between two axes
+    expected = [
+        [intensity * 8 / 3 + walk * 2, intensity * 2],
+        [intensity * 2, intensity * 2],
+    ]
+    np.testing.assert_allclose(covariance, expected)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -101,7 +99,7 @@ def test_correct_moves_the_state_towards_the_box() -> None:
 
     # the state and the box are equally uncertain, so the result is halfway
     np.testing.assert_allclose(kalman.boxes_of(moved), [[0.0, 5.0, 40.0, 45.0]])
-    np.testing.assert_allclose(moved.covariance[0, 1, 1], 1 / 2)
+    np.testing.assert_allclose(moved.covariance[0, 0, 0], 1 / 2)
 
 
 def test_correct_changes_only_the_given_rows() -> None:
@@ -118,7 +116,7 @@ def test_correct_changes_only_the_given_rows() -> None:
 def test_a_predicted_box_does_not_shrink_below_one_pixel() -> None:
     """The height would go below the limit; the width only reaches it."""
     mean = np.array([[10.0, 10.0, 5.0, 2.0, 0.0, 0.0, -20.0, -1.0]])
-    states = States(mean, np.zeros((1, 8, 8)))
+    states = States(mean, np.zeros((1, 2, 2)))
 
     moved = kalman.predict(states, 1.0, NOISE)
 
@@ -146,7 +144,7 @@ def test_no_boxes() -> None:
     states = kalman.correct(states, np.zeros(0, dtype=int), np.zeros((0, 4)))
 
     assert kalman.boxes_of(states).shape == (0, 4)
-    assert states.covariance.shape == (0, 8, 8)
+    assert states.covariance.shape == (0, 2, 2)
 
 
 def _follow(boxes: np.ndarray) -> States:
@@ -183,3 +181,41 @@ def test_the_choice_of_the_state_changes_no_box() -> None:
     cornered = _follow(_corners_as_state(frames)).mean[:, :4]
 
     np.testing.assert_allclose(centred, cornered)
+
+
+def _whole_filter(frames: np.ndarray, seen: np.ndarray, dt: float) -> np.ndarray:
+    """Follow one box with the 8x8 matrices of the textbook; return the last mean.
+
+    `frames` are centres and sizes; `seen` tells on which of them the box was found.
+    """
+    transition = np.kron([[1, dt], [0, 1]], EVERY_PART)
+    kick = NOISE.acceleration**2 * np.array([[dt**3 / 3, dt**2 / 2], [dt**2 / 2, dt]])
+    noise = np.kron(kick + np.diag([NOISE.drift**2 * dt, 0]), EVERY_PART)
+    measure = np.eye(4, 8)
+    mean = np.concatenate([frames[0], np.zeros(4)])
+    covariance = np.diag([1.0] * 4 + [NOISE.initial_speed**2] * 4)
+    for frame, found in zip(frames[1:], seen[1:], strict=True):
+        mean = transition @ mean
+        covariance = transition @ covariance @ transition.T + noise
+        if found:
+            total = measure @ covariance @ measure.T + np.eye(4)
+            gain = covariance @ measure.T @ np.linalg.inv(total)
+            mean = mean + gain @ (frame - measure @ mean)
+            covariance = (np.eye(8) - gain @ measure) @ covariance
+    return mean
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_state_is_that_of_the_filter_with_the_whole_matrices(seed: int) -> None:
+    rng = np.random.RandomState(seed)
+    path = np.array([300.0, 400, 90, 60]) + rng.normal(0, 2, (60, 4)).cumsum(axis=0)
+    seen = rng.random_sample(60) < 0.7
+    states = kalman.start(_corners_as_state(path[:1]), NOISE)
+    for frame, found in zip(path[1:, None], seen[1:], strict=True):
+        states = kalman.predict(states, 0.04, NOISE)
+        rows = np.arange(int(found))
+        states = kalman.correct(states, rows, _corners_as_state(frame)[rows])
+
+    expected = _whole_filter(path, seen, 0.04)
+
+    np.testing.assert_allclose(states.mean[0], expected, rtol=1e-9, atol=1e-9)
