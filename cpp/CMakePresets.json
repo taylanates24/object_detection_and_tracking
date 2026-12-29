@@ -1,0 +1,25 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "cpu",
+      "displayName": "The parts that need no GPU",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_COMPILE_WARNING_AS_ERROR": "ON"
+      }
+    },
+    {
+      "name": "cpu-sanitize",
+      "displayName": "The same, with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "cpu",
+      "cacheVariables": { "SORT_SANITIZE": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cpu", "configurePreset": "cpu" },
+    { "name": "cpu-sanitize", "configurePreset": "cpu-sanitize" }
+  ]
+}

@@ -258,6 +258,17 @@ coverage report              # threshold of the tracker and the program
 
 The tests of the TensorRT engine need a GPU, so CI does not run them. With `requirements-export.txt` and `requirements-tensorrt.txt` installed, `python -m pytest -m gpu -rs` runs them; [`tests/test_trt_engine.py`](tests/test_trt_engine.py) names the files the tests of the trained model need.
 
+### The C++ version
+
+A C++ version of the program is being written in `cpp/`. So far it has the Kalman filter, the assignment and the tracker, which give the same ids and boxes as the Python code, to the last bit. `tests/cpp/` checks this: it runs small C++ programs and compares what they print with the golden files and with the Python tracker. Building them needs CMake 3.28, Ninja and a C++20 compiler:
+
+```bash
+cd cpp && cmake --preset cpu && cmake --build --preset cpu && cd ..
+python -m pytest tests/cpp   # skipped if nothing is built
+```
+
+CI also runs these tests with AddressSanitizer and UndefinedBehaviorSanitizer (`--preset cpu-sanitize`), and checks the code with clang-format and clang-tidy 18.
+
 ### Accuracy gate
 
 CI runs the tracker on small synthetic scenes and compares HOTA, IDF1 and MOTA with the recorded values. Objects move on simple paths and the detector errors are random, so the scores cannot be compared with published benchmarks.
@@ -285,6 +296,7 @@ tracking/              the tracker: Kalman filter, matching, the life of the tra
 detection/             the detector for exported models
 export/                the YOLOX network, its export to ONNX, the D-FINE graph change, the FP16 copy and the engine build
 models/                what each model takes and gives
+cpp/                   the C++ version, being written
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame

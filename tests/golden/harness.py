@@ -10,7 +10,9 @@ function hands to the tracker. The records are CSV lines without a header:
 
 import importlib
 import types
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -67,7 +69,9 @@ def _tracker_lines(frame: int, tracks: Tracks) -> list[str]:
 
 
 def record(
-    frames: list[list[Detection]], settings: Settings = DEFAULT_SETTINGS
+    frames: list[list[Detection]],
+    settings: Settings = DEFAULT_SETTINGS,
+    make_tracker: Callable[[TrackerConfig], Any] = Tracker,
 ) -> list[str]:
     """Feed frames to `process_frame`; return a line per track and shown box.
 
@@ -75,7 +79,7 @@ def record(
     """
     inference = import_inference()
     detector = FakeDetector()
-    tracker = Tracker(TrackerConfig(min_hits=settings.min_hits))
+    tracker = make_tracker(TrackerConfig(min_hits=settings.min_hits))
     lines: list[str] = []
     for frame, detections in enumerate(frames):
         detector.detections = detections
@@ -127,5 +131,7 @@ def read_frames(name: str) -> list[list[Detection]]:
     return frames
 
 
-def record_scene(name: str) -> list[str]:
-    return record(read_frames(name), SCENES[name].settings)
+def record_scene(
+    name: str, make_tracker: Callable[[TrackerConfig], Any] = Tracker
+) -> list[str]:
+    return record(read_frames(name), SCENES[name].settings, make_tracker)
