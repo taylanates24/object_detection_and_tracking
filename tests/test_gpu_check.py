@@ -74,6 +74,23 @@ def test_engine():
     assert what != "fail"
 """
 
+# Stands in for the build of the C++ program.
+FAKE_CMAKE = """#!/usr/bin/env bash
+[ "${FAKE_BUILD:-}" != fail ] || exit 1
+[ "$1" != --build ] || { mkdir -p build/gpu && touch build/gpu/run_model; }
+"""
+
+FAKE_CPP_TEST = """
+import os
+from pathlib import Path
+
+import pytest
+
+@pytest.mark.gpu
+def test_program():
+    assert Path(os.environ["SORT_CPP_GPU_TOOLS"], "run_model").is_file()
+"""
+
 # The script has to name the files of every engine.
 FAKE_GOLDEN_TESTS = """
 import os
@@ -87,6 +104,10 @@ def test_variables():
 """
 
 PACKAGES = ("tensorrt", "onnx", "onnxruntime", "modelopt", "torch", "pycocotools")
+CPP_FILES = {
+    "cpp/src/gpu/engine.cpp": "",
+    "tests/cpp/test_program.py": FAKE_CPP_TEST,
+}
 
 
 def _git(repository: Path, *arguments: str) -> str:
@@ -145,12 +166,13 @@ class Project:
     def _environment(self, folder: Path) -> dict[str, str]:
         programs, packages = folder / "bin", folder / "packages"
         _write(programs, {"gh": f"#!{sys.executable}\n{FAKE_GH}"})
-        _write(programs, {"nvidia-smi": FAKE_NVIDIA_SMI})
+        _write(programs, {"nvidia-smi": FAKE_NVIDIA_SMI, "cmake": FAKE_CMAKE})
+        _write(programs, {"ninja": "#!/usr/bin/env bash\n"})
         for program in programs.iterdir():
             program.chmod(0o755)
         _write(packages, {f"{name}.py": "" for name in PACKAGES})
         _write(packages, {"cuda/__init__.py": "", "cuda/bindings/__init__.py": ""})
-        _write(packages, {"cuda/core/__init__.py": ""})
+        _write(packages, {"cuda/core/__init__.py": "", "tensorrt_libs/__init__.py": ""})
         _write(packages, {"cuda/pathfinder/__init__.py": FAKE_PATHFINDER})
         _write(folder, {"model.onnx": "", "yolox.onnx": "", "images/a.jpg": ""})
         clean = {
@@ -204,6 +226,17 @@ class Project:
         output = done.stdout + done.stderr
         assert _git(self.repository, "worktree", "list").count("\n") == 0, output
         return Run(done.returncode, output, self.statuses())
+
+    def add_cpp(self) -> dict[str, str]:
+        """Commit a C++ program that needs a GPU; return the folders for its build."""
+        _write(self.repository, CPP_FILES)
+        _git(self.repository, "add", ".")
+        _git(self.repository, "commit", "--quiet", "-m", "C++")
+        self.sha = _git(self.repository, "rev-parse", "HEAD")
+        self.environment["FAKE_PUSHED"] = self.sha
+        self.environment["FAKE_PRS"] = self.pull_requests(self.sha)
+        folder = str(self.repository.parent)
+        return {"SORT_CUDA_DIR": folder, "SORT_TENSORRT_INCLUDE": folder}
 
 
 @pytest.fixture
@@ -351,3 +384,24 @@ def test_a_fork_is_refused(project: Project) -> None:
 def test_a_missing_file_is_refused(project: Project, name: str) -> None:
     _refused(project.run(**{name: ""}), f"set {name}")
     _refused(project.run(**{name: "/nowhere"}), f"{name}: there is no /nowhere")
+
+
+def test_the_cpp_program_is_built_for_its_tests(project: Project) -> None:
+    run = project.run(**project.add_cpp())
+
+    assert run.code == 0, run.output
+    assert run.statuses[1][1].startswith("gpu: 2 passed, 0 failed, 0 skipped")
+
+
+def test_a_cpp_program_that_does_not_build_gives_error(project: Project) -> None:
+    run = project.run(**project.add_cpp(), FAKE_BUILD="fail")
+
+    assert run.code != 0
+    assert [state for state, _ in run.statuses] == ["pending", "error"]
+
+
+@pytest.mark.parametrize("name", ["SORT_CUDA_DIR", "SORT_TENSORRT_INCLUDE"])
+def test_a_cpp_program_needs_the_folders_of_nvidia(project: Project, name: str) -> None:
+    folders = project.add_cpp()
+
+    _refused(project.run(**(folders | {name: ""})), f"set {name} to a folder")

@@ -16,10 +16,17 @@
       "displayName": "The same, with AddressSanitizer and UndefinedBehaviorSanitizer",
       "inherits": "cpu",
       "cacheVariables": { "SORT_SANITIZE": "ON" }
+    },
+    {
+      "name": "gpu",
+      "displayName": "With the parts that need CUDA and TensorRT; gpu.cmake names their folders",
+      "inherits": "cpu",
+      "cacheVariables": { "SORT_GPU": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "cpu", "configurePreset": "cpu" },
-    { "name": "cpu-sanitize", "configurePreset": "cpu-sanitize" }
+    { "name": "cpu-sanitize", "configurePreset": "cpu-sanitize" },
+    { "name": "gpu", "configurePreset": "gpu" }
   ]
 }

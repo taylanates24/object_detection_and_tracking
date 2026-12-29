@@ -1,0 +1,3 @@
+#include "gpu/resize_source.h"
+
+const char* const kResizeSource = R"cuda(@RESIZE_CU@)cuda";

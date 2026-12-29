@@ -4,6 +4,7 @@ project(sort_cpp LANGUAGES CXX)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+option(SORT_GPU "Also build the parts that need CUDA and TensorRT" OFF)
 option(SORT_SANITIZE "Stop at memory errors and undefined behaviour" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -46,6 +47,7 @@ add_library(
   src/assignment.cpp
   src/config.cpp
   src/config_checks.cpp
+  src/detector.cpp
   src/kalman.cpp
   src/matching.cpp
   src/model.cpp
@@ -58,9 +60,14 @@ target_include_directories(sort_cpu PUBLIC src)
 target_link_libraries(sort_cpu PUBLIC sort_options yaml-cpp::yaml-cpp)
 
 # The programs that tests/cpp calls, in the build directory itself.
-foreach(tool assign postprocess read_config resize_on_cpu track weights)
+foreach(tool assign detector_steps postprocess read_config resize_on_cpu track
+             weights)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
 # It compiles detection/resize.cu, the kernel itself.
 target_include_directories(resize_on_cpu PRIVATE ${PROJECT_SOURCE_DIR}/..)
+
+if(SORT_GPU)
+  include(gpu.cmake)
+endif()

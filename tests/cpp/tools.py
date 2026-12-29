@@ -1,8 +1,9 @@
 """The programs of `cpp/tools`, called from Python.
 
 They only print results; what is right is decided here, by the same golden files and
-the Python code. `SORT_CPP_TOOLS` names the directory of the built programs. Without
-it the tests of this directory are skipped where nothing is built.
+the Python code. `SORT_CPP_TOOLS` names the directory of the built programs, and
+`SORT_CPP_GPU_TOOLS` that of those that need a GPU. Without them the tests of this
+directory are skipped where nothing is built.
 """
 
 import os
@@ -14,19 +15,29 @@ import pytest
 
 from tracking import Detections, TrackerConfig, Tracks
 
-BUILD_DIR = Path(__file__).parents[2] / "cpp" / "build" / "cpu"
+BUILD_DIR = Path(__file__).parents[2] / "cpp" / "build"
 KEEP_LOST = 0.1  # seconds
 
 
-def tool(name: str) -> str:
-    """Return the path of a built program."""
-    named = os.environ.get("SORT_CPP_TOOLS")
-    path = Path(named or BUILD_DIR) / name
+def _built(name: str, variable: str, usual: Path) -> str:
+    """Return the path of a program in the directory that the variable names."""
+    named = os.environ.get(variable)
+    path = Path(named or usual) / name
     if not path.is_file():
         if named:  # it was asked for, so a missing program is an error
             pytest.fail(f"{path} is not built")
         pytest.skip("the C++ version is not built")
     return str(path)
+
+
+def tool(name: str) -> str:
+    """Return the path of a built program."""
+    return _built(name, "SORT_CPP_TOOLS", BUILD_DIR / "cpu")
+
+
+def gpu_tool(name: str) -> str:
+    """Return the path of a built program that needs a GPU."""
+    return _built(name, "SORT_CPP_GPU_TOOLS", BUILD_DIR / "gpu")
 
 
 def run_tool(name: str, *arguments: object, data: bytes = b"") -> bytes:
