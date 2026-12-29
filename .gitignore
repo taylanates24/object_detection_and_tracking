@@ -9,3 +9,4 @@
 .coverage
 # The pictures of the model golden tests are kept in the repository.
 !tests/golden/data/model/images/*.jpg
+/cpp/build/
