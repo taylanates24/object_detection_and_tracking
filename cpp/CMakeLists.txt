@@ -26,12 +26,14 @@ endif()
 
 # The parts that need no GPU.
 add_library(sort_cpu STATIC src/assignment.cpp src/kalman.cpp src/matching.cpp
-                            src/tracker.cpp)
+                            src/postprocess.cpp src/resample.cpp src/tracker.cpp)
 target_include_directories(sort_cpu PUBLIC src)
 target_link_libraries(sort_cpu PUBLIC sort_options)
 
 # The programs that tests/cpp calls, in the build directory itself.
-foreach(tool assign track)
+foreach(tool assign postprocess resize_on_cpu track weights)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
+# It compiles detection/resize.cu, the kernel itself.
+target_include_directories(resize_on_cpu PRIVATE ${PROJECT_SOURCE_DIR}/..)

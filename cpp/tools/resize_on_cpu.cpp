@@ -1,0 +1,78 @@
+// Runs the kernel of detection/resize.cu on the CPU, for the tests: the file itself is
+// compiled here, and its threads run one after the other.
+//
+//   resize_on_cpu height width new_height new_width reverse_channels divide_by
+//
+// The standard input is the picture, the output the input of the model, raw floats.
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <iostream>
+#include <span>
+#include <vector>
+
+#include "arrays.h"
+#include "numbers.h"
+#include "resample.h"
+
+// What CUDA gives a kernel, with its names.
+// NOLINTBEGIN(bugprone-reserved-identifier, readability-identifier-naming)
+#define __device__
+#define __global__
+#define PRECISION_BITS kPrecisionBits
+struct Index {
+    int x;
+};
+static Index blockIdx;
+static Index blockDim;
+static Index threadIdx;
+// NOLINTEND(bugprone-reserved-identifier, readability-identifier-naming)
+using std::min;
+
+#include "detection/resize.cu"
+
+namespace {
+
+std::vector<float> resize(const std::vector<unsigned char>& picture,
+                          const Size& old_size, const Size& new_size,
+                          bool reverse_channels, double divide_by) {
+    const Weights x = weight_table(old_size.width, new_size.width);
+    const Weights y = weight_table(old_size.height, new_size.height);
+    const std::vector<float> values = value_table(divide_by);
+    const int pixels = new_size.height * new_size.width;
+    std::vector<float> planes(static_cast<std::size_t>(pixels) * CHANNELS);
+    blockDim.x = 256;
+    // the last block is not full unless the pixels fill it, as on the GPU
+    for (blockIdx.x = 0; blockIdx.x * blockDim.x < pixels; ++blockIdx.x) {
+        for (threadIdx.x = 0; threadIdx.x < blockDim.x; ++threadIdx.x) {
+            resize_to_input(picture.data(), old_size.width, x.bounds.data(),
+                            x.weights.data(), x.taps, y.bounds.data(), y.weights.data(),
+                            y.taps, new_size.height, new_size.width,
+                            vertical_first(old_size, new_size), reverse_channels,
+                            values.data(), planes.data());
+        }
+    }
+    return planes;
+}
+
+}  // namespace
+
+int main(int count, char** words) try {
+    const std::span<char*> arguments(words, static_cast<std::size_t>(count));
+    if (arguments.size() != 7) {
+        std::cerr << "usage: resize_on_cpu height width new_height new_width "
+                     "reverse_channels divide_by\n";
+        return 2;
+    }
+    const Size old_size{parse<int>(arguments[1]), parse<int>(arguments[2])};
+    const Size new_size{parse<int>(arguments[3]), parse<int>(arguments[4])};
+    const auto bytes = static_cast<std::size_t>(old_size.height) *
+                       static_cast<std::size_t>(old_size.width) * CHANNELS;
+    write_array(resize(read_array<unsigned char>(bytes), old_size, new_size,
+                       parse<int>(arguments[5]) != 0, parse<double>(arguments[6])));
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << "resize_on_cpu: " << error.what() << '\n';
+    return 1;
+}

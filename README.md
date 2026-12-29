@@ -260,7 +260,7 @@ The tests of the TensorRT engine need a GPU, so CI does not run them. With `requ
 
 ### The C++ version
 
-A C++ version of the program is being written in `cpp/`. So far it has the Kalman filter, the assignment and the tracker, which give the same ids and boxes as the Python code, to the last bit. `tests/cpp/` checks this: it runs small C++ programs and compares what they print with the golden files and with the Python tracker. Building them needs CMake 3.28, Ninja and a C++20 compiler:
+A C++ version of the program is being written in `cpp/`. So far it has the tracker, the step from the outputs of a model to detections, and the weight tables of the resize on the GPU. They give the same numbers as the Python code, to the last bit. `tests/cpp/` checks this: it runs small C++ programs and compares what they print with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow. Building them needs CMake 3.28, Ninja and a C++20 compiler:
 
 ```bash
 cd cpp && cmake --preset cpu && cmake --build --preset cpu && cd ..
