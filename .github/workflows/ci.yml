@@ -203,3 +203,16 @@ jobs:
         env:
           SORT_GOLDEN_MODEL: ${{ runner.temp }}/dfine_s_640.onnx
         run: python -m pytest tests/golden/model -rsP
+
+      - name: Build the C++ detections
+        id: build
+        if: ${{ !cancelled() }}
+        working-directory: cpp
+        run: cmake --preset cpu && cmake --build --preset cpu --target postprocess
+
+      - name: The C++ detections of the outputs of the model
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          SORT_GOLDEN_MODEL: ${{ runner.temp }}/dfine_s_640.onnx
+          SORT_CPP_TOOLS: ${{ github.workspace }}/cpp/build/cpu
+        run: python -m pytest tests/cpp/test_postprocess.py -rs
