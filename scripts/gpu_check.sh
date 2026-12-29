@@ -15,10 +15,14 @@
 #   SORT_GOLDEN_MODEL  the model of the model golden tests, see tests/golden/data/model
 #   SORT_GPU_ONNX      the FP32 ONNX file of YOLOX-x
 #   SORT_GPU_IMAGES    a folder of pictures to run the engines on
+#   SORT_CUDA_DIR      the headers and libraries of CUDA 13 and NVRTC: include/, lib/
+#   SORT_TENSORRT_INCLUDE  the folder of NvInfer.h, of the version of the Python package
 #   PYTHON             the interpreter to run, python if not set
 #   GPU_LOCK_FILE      if set, the script stops while this file exists
 #   GPU_MAX_USED_MIB   the GPU memory in use that still counts as free, 500 if not set
 #
+# A commit with cpp/src/gpu also needs cmake, ninja, a C++20 compiler and the two folders
+# of NVIDIA above, SORT_CUDA_DIR and SORT_TENSORRT_INCLUDE; without it they are not used.
 # The FP16 copies of both models are made with the export.to_fp16 of the commit.
 
 set -euo pipefail
@@ -34,6 +38,7 @@ work=
 pending= # set once the status "pending" is posted
 finished= # set once the last status is posted
 failed=
+has_cpp= # set if the commit has a C++ program that needs a GPU
 summary=
 
 die() {
@@ -159,6 +164,35 @@ make_fp16_copies() {
     export SORT_GOLDEN_MODEL_FP16="$work/dfine_s_fp16.onnx"
 }
 
+# See that the C++ program of the commit can be built, if it has one that needs a GPU.
+check_cpp() {
+    local name
+    git cat-file -e "$sha:cpp/src/gpu" 2>/dev/null || return 0
+    for name in SORT_CUDA_DIR SORT_TENSORRT_INCLUDE; do
+        [ -d "${!name:-}" ] || die "set $name to a folder, see the top of this script"
+    done
+    for name in cmake ninja; do
+        [ -n "$(command -v "$name")" ] || die "$name is not installed"
+    done
+    has_cpp=yes
+}
+
+# Build the C++ program that needs a GPU, if the commit has it. Its tests are part of
+# the GPU tests.
+build_cpp() {
+    local library
+    [ -n "$has_cpp" ] || return 0
+    library=$("$PYTHON" -c "import tensorrt_libs; print(tensorrt_libs.__path__[0])")
+    (
+        cd "$work/tree/cpp"
+        cmake --preset gpu -DSORT_CUDA_DIR="$(realpath "$SORT_CUDA_DIR")" \
+            -DSORT_TENSORRT_INCLUDE="$(realpath "$SORT_TENSORRT_INCLUDE")" \
+            -DSORT_TENSORRT_LIB="$library"
+        cmake --build --preset gpu --target run_model
+    )
+    export SORT_CPP_GPU_TOOLS="$work/tree/cpp/build/gpu"
+}
+
 # Run pytest with the arguments after the name; note the result in failed and summary.
 run_tests() {
     local name=$1 code=0 counts
@@ -206,6 +240,7 @@ main() {
     [ -z "$(git status --porcelain)" ] || die "the working tree is not clean"
     check_gpu
     check_commit
+    check_cpp
 
     trap cleanup EXIT
     trap 'exit 130' INT
@@ -215,6 +250,7 @@ main() {
     post pending "running the GPU tests"
     pending=yes
 
+    build_cpp
     make_fp16_copies
     run_tests gpu -m gpu
     run_tests golden -m "not gpu" tests/golden/model

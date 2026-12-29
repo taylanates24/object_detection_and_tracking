@@ -10,11 +10,15 @@
 #include <exception>
 #include <iostream>
 #include <span>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "arrays.h"
 #include "numbers.h"
 #include "resample.h"
+#include "resize_arguments.h"
 
 // What CUDA gives a kernel, with its names.
 // NOLINTBEGIN(bugprone-reserved-identifier, readability-identifier-naming)
@@ -34,6 +38,14 @@ using std::min;
 
 namespace {
 
+// A GPU reads each argument as the type the kernel says, whatever it is given.
+template <typename... Arguments>
+constexpr bool fits_kernel(const std::tuple<Arguments...>* /*arguments*/) {
+    return std::is_same_v<decltype(&resize_to_input), void (*)(Arguments...)>;
+}
+using KernelArguments = decltype(resize_arguments(std::declval<ResizeJob>()));
+static_assert(fits_kernel(static_cast<const KernelArguments*>(nullptr)));
+
 std::vector<float> resize(const std::vector<unsigned char>& picture,
                           const Size& old_size, const Size& new_size,
                           bool reverse_channels, double divide_by) {
@@ -42,15 +54,20 @@ std::vector<float> resize(const std::vector<unsigned char>& picture,
     const std::vector<float> values = value_table(divide_by);
     const int pixels = new_size.height * new_size.width;
     std::vector<float> planes(static_cast<std::size_t>(pixels) * CHANNELS);
-    blockDim.x = 256;
+    const auto arguments =
+        resize_arguments({picture.data(),
+                          old_size,
+                          {x.bounds.data(), x.weights.data(), x.taps},
+                          {y.bounds.data(), y.weights.data(), y.taps},
+                          new_size,
+                          reverse_channels,
+                          values.data(),
+                          planes.data()});
+    blockDim.x = kResizeThreads;
     // the last block is not full unless the pixels fill it, as on the GPU
-    for (blockIdx.x = 0; blockIdx.x * blockDim.x < pixels; ++blockIdx.x) {
+    for (blockIdx.x = 0; blockIdx.x < resize_blocks(new_size); ++blockIdx.x) {
         for (threadIdx.x = 0; threadIdx.x < blockDim.x; ++threadIdx.x) {
-            resize_to_input(picture.data(), old_size.width, x.bounds.data(),
-                            x.weights.data(), x.taps, y.bounds.data(), y.weights.data(),
-                            y.taps, new_size.height, new_size.width,
-                            vertical_first(old_size, new_size), reverse_channels,
-                            values.data(), planes.data());
+            std::apply(resize_to_input, arguments);
         }
     }
     return planes;
