@@ -260,14 +260,25 @@ The tests of the TensorRT engine need a GPU, so CI does not run them. With `requ
 
 ### The C++ version
 
-A C++ version of the program is being written in `cpp/`. So far it has the config file and the definition files of the models, the tracker, the step from the outputs of a model to detections, and the weight tables of the resize on the GPU. They give the same numbers as the Python code, to the last bit. `tests/cpp/` checks this: it runs small C++ programs and compares what they print with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow. Building them needs CMake 3.28, Ninja and a C++20 compiler; CMake downloads yaml-cpp 0.9.0:
+A C++ version of the program is being written in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec. It gives the same numbers as the Python code, to the last bit, and on the same detections it writes the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow.
+
+Building it needs CMake 3.28, Ninja and a C++20 compiler. CMake downloads yaml-cpp 0.9.0. OpenCV 5.1.0, with the FFmpeg of the Python package, and GoogleTest 1.18.0 are built once by a script, which also needs make, nasm and pkg-config:
 
 ```bash
+cpp/libraries.sh ~/sort-libraries   # takes a while
+export SORT_LIBRARIES=~/sort-libraries
 cd cpp && cmake --preset cpu && cmake --build --preset cpu && cd ..
-python -m pytest tests/cpp   # skipped if nothing is built
+ctest --test-dir cpp/build/cpu      # the threads
+python -m pytest tests/cpp          # skipped if nothing is built
 ```
 
-CI also runs these tests with AddressSanitizer and UndefinedBehaviorSanitizer (`--preset cpu-sanitize`), and checks the code with clang-format and clang-tidy 18.
+CI also runs these tests with AddressSanitizer and UndefinedBehaviorSanitizer (`--preset cpu-sanitize`) and those of the threads with ThreadSanitizer (`--preset cpu-tsan`), and checks the code with clang-format and clang-tidy 18.
+
+The program itself needs the preset `gpu`, with the headers and libraries of CUDA 13 and NVRTC, the headers of TensorRT and the library of its Python package; [`cpp/gpu.cmake`](cpp/gpu.cmake) names the three folders.
+
+```bash
+cpp/build/gpu/inference --infer_cfg inference.yaml
+```
 
 ### Accuracy gate
 

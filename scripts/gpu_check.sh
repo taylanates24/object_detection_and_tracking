@@ -23,6 +23,7 @@
 #
 # A commit with cpp/src/gpu also needs cmake, ninja, a C++20 compiler and the two folders
 # of NVIDIA above, SORT_CUDA_DIR and SORT_TENSORRT_INCLUDE; without it they are not used.
+# One with cpp/libraries.sh needs SORT_LIBRARIES too, the folder that the script built.
 # The FP16 copies of both models are made with the export.to_fp16 of the commit.
 
 set -euo pipefail
@@ -39,6 +40,7 @@ pending= # set once the status "pending" is posted
 finished= # set once the last status is posted
 failed=
 has_cpp= # set if the commit has a C++ program that needs a GPU
+cpp_targets=(run_model) # the programs of it that the tests run
 summary=
 
 die() {
@@ -166,11 +168,17 @@ make_fp16_copies() {
 
 # See that the C++ program of the commit can be built, if it has one that needs a GPU.
 check_cpp() {
-    local name
+    local name folders=(SORT_CUDA_DIR SORT_TENSORRT_INCLUDE)
     git cat-file -e "$sha:cpp/src/gpu" 2>/dev/null || return 0
-    for name in SORT_CUDA_DIR SORT_TENSORRT_INCLUDE; do
+    if git cat-file -e "$sha:cpp/libraries.sh" 2>/dev/null; then
+        folders+=(SORT_LIBRARIES)
+    fi
+    for name in "${folders[@]}"; do
         [ -d "${!name:-}" ] || die "set $name to a folder, see the top of this script"
     done
+    if git cat-file -e "$sha:cpp/src/main.cpp" 2>/dev/null; then
+        cpp_targets+=(inference)
+    fi
     for name in cmake ninja; do
         [ -n "$(command -v "$name")" ] || die "$name is not installed"
     done
@@ -183,12 +191,16 @@ build_cpp() {
     local library
     [ -n "$has_cpp" ] || return 0
     library=$("$PYTHON" -c "import tensorrt_libs; print(tensorrt_libs.__path__[0])")
+    if [ -n "${SORT_LIBRARIES:-}" ]; then
+        SORT_LIBRARIES=$(realpath "$SORT_LIBRARIES")
+        export SORT_LIBRARIES # CMake reads it
+    fi
     (
         cd "$work/tree/cpp"
         cmake --preset gpu -DSORT_CUDA_DIR="$(realpath "$SORT_CUDA_DIR")" \
             -DSORT_TENSORRT_INCLUDE="$(realpath "$SORT_TENSORRT_INCLUDE")" \
             -DSORT_TENSORRT_LIB="$library"
-        cmake --build --preset gpu --target run_model
+        cmake --build --preset gpu --target "${cpp_targets[@]}"
     )
     export SORT_CPP_GPU_TOOLS="$work/tree/cpp/build/gpu"
 }

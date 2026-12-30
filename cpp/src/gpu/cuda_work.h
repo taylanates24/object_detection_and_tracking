@@ -21,6 +21,8 @@ public:
 
     Size input_size() const override { return {model_.height, model_.width}; }
     std::size_t classes() const override { return engine_.classes(); }
+    // The name of every label, as the definition file of the model says.
+    const std::vector<std::string>& class_names() const { return model_.classes; }
     void stage(const Picture& picture) override { preprocessor_.stage(picture); }
     void queue() override;
     void capture() override;

@@ -77,7 +77,7 @@ def test_engine():
 # Stands in for the build of the C++ program.
 FAKE_CMAKE = """#!/usr/bin/env bash
 [ "${FAKE_BUILD:-}" != fail ] || exit 1
-[ "$1" != --build ] || { mkdir -p build/gpu && touch build/gpu/run_model; }
+[ "$1" != --build ] || { mkdir -p build/gpu && cd build/gpu && shift 4 && touch "$@"; }
 """
 
 FAKE_CPP_TEST = """
@@ -107,6 +107,21 @@ PACKAGES = ("tensorrt", "onnx", "onnxruntime", "modelopt", "torch", "pycocotools
 CPP_FILES = {
     "cpp/src/gpu/engine.cpp": "",
     "tests/cpp/test_program.py": FAKE_CPP_TEST,
+}
+# A later C++ version: it has a program for videos, which needs libraries of its own.
+VIDEO_FILES = {
+    "cpp/libraries.sh": "",
+    "cpp/src/main.cpp": "",
+    "tests/cpp/test_video.py": """
+import os
+from pathlib import Path
+
+import pytest
+
+@pytest.mark.gpu
+def test_video():
+    assert Path(os.environ["SORT_CPP_GPU_TOOLS"], "inference").is_file()
+""",
 }
 
 
@@ -227,9 +242,9 @@ class Project:
         assert _git(self.repository, "worktree", "list").count("\n") == 0, output
         return Run(done.returncode, output, self.statuses())
 
-    def add_cpp(self) -> dict[str, str]:
+    def add_cpp(self, more: dict[str, str] | None = None) -> dict[str, str]:
         """Commit a C++ program that needs a GPU; return the folders for its build."""
-        _write(self.repository, CPP_FILES)
+        _write(self.repository, CPP_FILES | (more or {}))
         _git(self.repository, "add", ".")
         _git(self.repository, "commit", "--quiet", "-m", "C++")
         self.sha = _git(self.repository, "rev-parse", "HEAD")
@@ -405,3 +420,18 @@ def test_a_cpp_program_needs_the_folders_of_nvidia(project: Project, name: str) 
     folders = project.add_cpp()
 
     _refused(project.run(**(folders | {name: ""})), f"set {name} to a folder")
+
+
+def test_the_cpp_program_for_videos_is_built_too(project: Project) -> None:
+    folders = project.add_cpp(VIDEO_FILES)
+
+    run = project.run(**folders, SORT_LIBRARIES=folders["SORT_CUDA_DIR"])
+
+    assert run.code == 0, run.output
+    assert run.statuses[1][1].startswith("gpu: 3 passed, 0 failed, 0 skipped")
+
+
+def test_a_cpp_program_for_videos_needs_its_libraries(project: Project) -> None:
+    folders = project.add_cpp(VIDEO_FILES)
+
+    _refused(project.run(**folders), "set SORT_LIBRARIES to a folder")

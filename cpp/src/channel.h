@@ -1,0 +1,55 @@
+// A queue between threads that wakes up who waits for it, also when there is no more
+// to come.
+#pragma once
+
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+template <typename Item>
+class Channel {
+public:
+    void push(Item item) {
+        {
+            const std::lock_guard lock(mutex_);
+            items_.push_back(std::move(item));
+        }
+        changed_.notify_one();
+    }
+
+    // Waits for the next item. Nothing once the channel is closed and empty.
+    std::optional<Item> pop() {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return closed_ || !items_.empty(); });
+        if (items_.empty()) return std::nullopt;
+        Item item = std::move(items_.front());
+        items_.pop_front();
+        return item;
+    }
+
+    // Says that no item is pushed after this one. The items in it can still be taken.
+    void close() {
+        {
+            const std::lock_guard lock(mutex_);
+            closed_ = true;
+        }
+        changed_.notify_all();
+    }
+
+    // Also throws the items away.
+    void discard() {
+        {
+            const std::lock_guard lock(mutex_);
+            items_.clear();
+        }
+        close();
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<Item> items_;
+    bool closed_ = false;
+};

@@ -35,3 +35,7 @@ target_link_libraries(
 add_executable(run_model tools/gpu/run_model.cpp)
 target_include_directories(run_model PRIVATE tools)
 target_link_libraries(run_model PRIVATE sort_gpu)
+
+# The program itself.
+add_executable(inference src/main.cpp)
+target_link_libraries(inference PRIVATE sort_gpu sort_video)
