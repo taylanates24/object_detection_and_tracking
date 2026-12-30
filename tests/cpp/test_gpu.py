@@ -8,12 +8,14 @@ built programs. Needs the packages of requirements-export.txt and
 requirements-tensorrt.txt; `SORT_GOLDEN_MODEL` names the trained model.
 """
 
+import logging
 import os
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+import cv2
 import numpy as np
 import pytest
 import yaml
@@ -23,6 +25,8 @@ pytest.importorskip("onnxruntime")
 
 from onnx import TensorProto, helper, numpy_helper, save  # noqa: E402
 
+import inference  # noqa: E402
+from config import read_config  # noqa: E402
 from detection.cuda_detector import CudaDetector  # noqa: E402
 from detection.model import ModelSpec, read_model  # noqa: E402
 from detection.preprocess import preprocess  # noqa: E402
@@ -226,3 +230,49 @@ def test_a_model_that_only_python_runs_is_refused(small: Files) -> None:
     yolox = str(harness.MODEL_FILE.with_name("yolox_x.yaml"))
 
     assert "Use inference.py for this one." in _refused(small._replace(model=yolox))
+
+
+def _config(folder: Path, files: Files, output: str, tracker: str) -> str:
+    """Write a config file for the video `in.mp4` of the folder; return its path."""
+    detector = dict(model=files.model, engine=files.engine, score_thr=0.4)
+    content = dict(
+        detector=detector,
+        input_video=str(folder / "in.mp4"),
+        save_video=True,
+        save_video_path=str(folder / output),
+    )
+    path = folder / f"{Path(output).stem}.yaml"
+    path.write_text(f"tracker: {{{tracker}}}\n" + yaml.safe_dump(content))
+    return str(path)
+
+
+@pytest.mark.parametrize("tracker", ["", "skip_frame: 2"])
+def test_the_program_writes_the_video_of_the_python_program(
+    trained: Files,
+    tracker: str,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    frames = list(harness.frames())
+    size = frames[0].shape[1], frames[0].shape[0]
+    code = cv2.VideoWriter.fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(tmp_path / "in.mp4"), code, 30, size)
+    for frame in frames:
+        writer.write(frame)
+    writer.release()
+    caplog.set_level(logging.INFO)
+    inference.run(
+        read_config(_config(tmp_path, trained, "python.mp4", tracker)),
+        inference.load_detector,
+    )
+
+    config = _config(tmp_path, trained, "cpp.mp4", tracker)
+    done = subprocess.run(
+        [gpu_tool("inference"), "--infer_cfg", config],
+        capture_output=True,
+        timeout=300,
+    )
+
+    assert done.returncode == 0, done.stderr.decode()
+    assert f"INFO: frames: {len(frames)}; " in done.stderr.decode()
+    assert (tmp_path / "cpp.mp4").read_bytes() == (tmp_path / "python.mp4").read_bytes()

@@ -18,6 +18,12 @@
       "cacheVariables": { "SORT_SANITIZE": "ON" }
     },
     {
+      "name": "cpu-tsan",
+      "displayName": "The same, with ThreadSanitizer; for the tests of the threads",
+      "inherits": "cpu",
+      "cacheVariables": { "SORT_THREAD_SANITIZE": "ON" }
+    },
+    {
       "name": "gpu",
       "displayName": "With the parts that need CUDA and TensorRT; gpu.cmake names their folders",
       "inherits": "cpu",
@@ -27,6 +33,7 @@
   "buildPresets": [
     { "name": "cpu", "configurePreset": "cpu" },
     { "name": "cpu-sanitize", "configurePreset": "cpu-sanitize" },
+    { "name": "cpu-tsan", "configurePreset": "cpu-tsan" },
     { "name": "gpu", "configurePreset": "gpu" }
   ]
 }
