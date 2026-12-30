@@ -242,7 +242,7 @@ jobs:
         id: build
         if: ${{ !cancelled() }}
         working-directory: cpp
-        run: cmake --preset cpu && cmake --build --preset cpu --target postprocess
+        run: cmake --preset cpu -DSORT_VIDEO=OFF && cmake --build --preset cpu --target postprocess
 
       - name: The C++ detections of the outputs of the model
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

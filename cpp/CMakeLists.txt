@@ -4,6 +4,7 @@ project(sort_cpp LANGUAGES CXX)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+option(SORT_VIDEO "Also build what reads videos; it needs the libraries of libraries.sh" ON)
 option(SORT_GPU "Also build the parts that need CUDA and TensorRT" OFF)
 option(SORT_SANITIZE "Stop at memory errors and undefined behaviour" OFF)
 option(SORT_THREAD_SANITIZE "Stop at data races between threads" OFF)
@@ -65,40 +66,43 @@ add_library(
 target_include_directories(sort_cpu PUBLIC src)
 target_link_libraries(sort_cpu PUBLIC sort_options yaml-cpp::yaml-cpp)
 
-# OpenCV and GoogleTest as cpp/libraries.sh builds them. The frames that are read, drawn
-# and written are compared with those of cv2, so it is the version of its package.
-set(SORT_LIBRARIES "$ENV{SORT_LIBRARIES}" CACHE PATH "The folder that libraries.sh installs into")
-if(SORT_LIBRARIES)
-  list(PREPEND CMAKE_PREFIX_PATH ${SORT_LIBRARIES}/opencv ${SORT_LIBRARIES}/googletest)
-endif()
-find_package(OpenCV 5.1.0 EXACT REQUIRED COMPONENTS core imgproc videoio)
-find_package(Threads REQUIRED)
-
-# Videos and the program around them; it needs no GPU either.
-add_library(sort_video STATIC src/drawing.cpp src/frames.cpp src/program.cpp src/video.cpp)
-target_include_directories(sort_video SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(sort_video PUBLIC sort_cpu ${OpenCV_LIBS} Threads::Threads)
-
 # The programs that tests/cpp calls, in the build directory itself.
 foreach(tool assign detector_steps postprocess read_config resize_on_cpu track
              weights)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
-foreach(tool draw fake_program)
-  add_executable(${tool} tools/${tool}.cpp)
-  target_link_libraries(${tool} PRIVATE sort_video)
-endforeach()
 # It compiles detection/resize.cu, the kernel itself.
 target_include_directories(resize_on_cpu PRIVATE ${PROJECT_SOURCE_DIR}/..)
 
-# What only C++ can test: the threads and their queues.
-enable_testing()
-find_package(GTest 1.18 REQUIRED)
-include(GoogleTest)
-add_executable(test_frames tests/test_frames.cpp)
-target_link_libraries(test_frames PRIVATE sort_video GTest::gtest_main)
-gtest_discover_tests(test_frames PROPERTIES TIMEOUT 60)
+if(SORT_VIDEO)
+  # OpenCV and GoogleTest as cpp/libraries.sh builds them. The frames that are read, drawn
+  # and written are compared with those of cv2, so it is the version of its package.
+  set(SORT_LIBRARIES "$ENV{SORT_LIBRARIES}" CACHE PATH "The folder that libraries.sh installs into")
+  if(SORT_LIBRARIES)
+    list(PREPEND CMAKE_PREFIX_PATH ${SORT_LIBRARIES}/opencv ${SORT_LIBRARIES}/googletest)
+  endif()
+  find_package(OpenCV 5.1.0 EXACT REQUIRED COMPONENTS core imgproc videoio)
+  find_package(Threads REQUIRED)
+
+  # Videos and the program around them; it needs no GPU either.
+  add_library(sort_video STATIC src/drawing.cpp src/frames.cpp src/program.cpp src/video.cpp)
+  target_include_directories(sort_video SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(sort_video PUBLIC sort_cpu ${OpenCV_LIBS} Threads::Threads)
+
+  foreach(tool draw fake_program)
+    add_executable(${tool} tools/${tool}.cpp)
+    target_link_libraries(${tool} PRIVATE sort_video)
+  endforeach()
+
+  # What only C++ can test: the threads and their queues.
+  enable_testing()
+  find_package(GTest 1.18 REQUIRED)
+  include(GoogleTest)
+  add_executable(test_frames tests/test_frames.cpp)
+  target_link_libraries(test_frames PRIVATE sort_video GTest::gtest_main)
+  gtest_discover_tests(test_frames PROPERTIES TIMEOUT 60)
+endif()
 
 if(SORT_GPU)
   include(gpu.cmake)

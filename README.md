@@ -272,6 +272,8 @@ ctest --test-dir cpp/build/cpu      # the threads
 python -m pytest tests/cpp          # skipped if nothing is built
 ```
 
+`-DSORT_VIDEO=OFF` leaves out the program and what else needs these libraries.
+
 CI also runs these tests with AddressSanitizer and UndefinedBehaviorSanitizer (`--preset cpu-sanitize`) and those of the threads with ThreadSanitizer (`--preset cpu-tsan`), and checks the code with clang-format and clang-tidy 18.
 
 The program itself needs the preset `gpu`, with the headers and libraries of CUDA 13 and NVRTC, the headers of TensorRT and the library of its Python package; [`cpp/gpu.cmake`](cpp/gpu.cmake) names the three folders.
