@@ -20,6 +20,8 @@ from evaluation.bdd100k import (
     video_counts,
 )
 from evaluation.bootstrap import paired_difference, scores
+from evaluation.detection_files import write_meta, write_video
+from tracking import Detections
 
 ROOT = Path(__file__).resolve().parents[1]
 CAR, TRUCK = CLASSES.index("car"), CLASSES.index("truck")
@@ -348,3 +350,127 @@ def test_another_tree_is_measured_with_its_own_settings(
 def test_a_folder_without_labels_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="no label file"):
         _run(tmp_path, tmp_path / "a.json")
+
+
+def _perfect(folder: Path, labels: Path, low: float = 0.9) -> Path:
+    """Detection files with exactly the labelled boxes, the second with score `low`."""
+    out = folder / "found"
+    out.mkdir(exist_ok=True)
+    write_meta(out, {"score_thr": 0.01})
+    for path in labels.glob("*.json"):
+        frames = []
+        for frame in read_video(path):
+            count_ = len(frame.truth.boxes)
+            scores = np.array([0.9, low][:count_], dtype=np.float32)
+            boxes = frame.truth.boxes.astype(np.float32)
+            frames.append(Detections(boxes, scores, frame.truth.labels))
+        write_video(out, path.stem, frames)
+    return out
+
+
+def _run_files(labels: Path, found: Path, out: Path, *extra: str) -> dict:
+    command = ["run", "--labels", str(labels), "--detections", str(found)]
+    bdd100k_eval.main([*command, "--jobs", "1", "--out", str(out), *extra])
+    return json.loads(out.read_text())
+
+
+def test_a_run_reads_the_detections_from_files(
+    labels: Path, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    found = _perfect(tmp_path, labels)
+
+    report = _run_files(labels, found, tmp_path / "a.json")
+
+    assert report["detections"]["source"] == "detection files"
+    assert report["detections"]["meta"] == {"score_thr": 0.01}
+    assert report["scores"]["all"]["IDSW"] == 0
+    assert report["scores"]["all"]["AssA"] > 0.8
+    assert "| Boxes | HOTA | IDF1 | MOTA | AssA | IDSW |" in capsys.readouterr().out
+
+
+def test_detections_under_the_threshold_do_not_reach_the_tracker(
+    labels: Path, tmp_path: Path
+) -> None:
+    found = _perfect(tmp_path, labels, low=0.3)
+    lower = tmp_path / "lower.json"
+    lower.write_text('{"score_thr": 0.2, "min_hits": 1}')
+
+    usual = _run_files(labels, found, tmp_path / "a.json")
+    changed = _run_files(labels, found, tmp_path / "b.json", "--settings", str(lower))
+
+    predicted = [
+        [video["counts"]["all"]["predicted"] for video in report["videos"]]
+        for report in (usual, changed)
+    ]
+    # video a has two boxes a frame and b one; usual: min_hits 2 and threshold 0.4
+    assert predicted == [[7, 7], [16, 8]]
+    assert changed["tracker"]["settings"]["score_thr"] == 0.2
+    assert usual["detections"] == changed["detections"]
+
+
+def test_the_score_threshold_is_above_and_not_at_it(
+    labels: Path, tmp_path: Path
+) -> None:
+    found = _perfect(tmp_path, labels, low=0.5)
+    at = tmp_path / "at.json"
+    at.write_text(json.dumps({"score_thr": float(np.float32(0.5)), "min_hits": 1}))
+
+    report = _run_files(labels, found, tmp_path / "a.json", "--settings", str(at))
+
+    assert report["videos"][0]["counts"]["all"]["predicted"] == 8
+
+
+def test_detections_of_another_length_stop(labels: Path, tmp_path: Path) -> None:
+    found = _perfect(tmp_path, labels)
+    write_video(found, "b", [])
+
+    with pytest.raises(SystemExit, match="0 frames of detections for 8"):
+        _run_files(labels, found, tmp_path / "a.json")
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [('{"iou": 0.3}', "unknown tracker key iou"), ('{"min_hits": 0}', "min_hits")],
+)
+def test_a_wrong_setting_stops_before_any_video(
+    labels: Path, tmp_path: Path, settings: str, message: str
+) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(settings)
+
+    with pytest.raises(SystemExit, match=message):
+        _run(labels, tmp_path / "a.json", "--settings", str(path))
+
+
+def test_a_threshold_for_noisy_labels_is_an_error(labels: Path, tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"score_thr": 0.3}')
+
+    with pytest.raises(SystemExit, match="--detections"):
+        _run(labels, tmp_path / "a.json", "--settings", str(path))
+
+
+def test_another_tree_gets_the_same_files_and_settings(
+    labels: Path, tmp_path: Path
+) -> None:
+    found = _perfect(tmp_path, labels)
+    path = tmp_path / "settings.json"
+    path.write_text('{"min_hits": 1}')
+    extra = ("--settings", str(path))
+
+    here = _run_files(labels, found, tmp_path / "a.json", *extra)
+    there = _run_files(
+        labels,
+        found,
+        tmp_path / "b.json",
+        *extra,
+        *("--tree", str(ROOT), "--python", sys.executable),
+    )
+
+    assert there["videos"] == here["videos"]
+    assert there["tracker"]["settings"]["min_hits"] == 1
+
+
+def test_a_count_is_not_shown_in_percent() -> None:
+    assert bdd100k_eval._interval("IDSW", [2.0, -1.0, 4.0]) == "+2.0 (-1.0 to +4.0)"
+    assert bdd100k_eval._interval("HOTA", [0.02, 0.01, 0.03]) == "+2.0 (+1.0 to +3.0)"
