@@ -15,7 +15,8 @@ import numpy as np
 
 from evaluation.metrics import Counts
 
-METRICS = ("HOTA", "IDF1", "MOTA")
+METRICS = ("HOTA", "IDF1", "MOTA", "AssA", "IDSW")
+COUNTS = ("IDSW",)  # numbers; the other metrics are fractions
 ALL = "all"
 
 
