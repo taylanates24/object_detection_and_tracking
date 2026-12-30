@@ -64,6 +64,8 @@ files = [
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",
+  "evaluation/detection_files.py",
+  "evaluation/detect_videos.py",
     "scripts/bench_detector.py",
     "scripts/bench_program.py",
     "scripts/usage.py",
