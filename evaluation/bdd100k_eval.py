@@ -1,13 +1,22 @@
-"""Measure a tracker on BDD100K MOT labels, with detections made from the labels.
+"""Measure a tracker on BDD100K MOT labels, with detections of a model or made ones.
 
+    python -m evaluation.bdd100k_eval run --labels DIR --detections DIR --out A.json
     python -m evaluation.bdd100k_eval run --labels DIR --noise normal --out A.json
     python -m evaluation.bdd100k_eval compare A.json B.json
 
-DIR holds one label file per video, and `--videos` can name a list of them, one name
-per line. `run` measures the tracker of the program, and with `--tree` and `--python`
-that of another source tree. The detections are noisy labels, so the scores compare
-trackers with each other; they are not the accuracy of the program on video. Outputs
-hold numbers derived from the labels: keep them out of the repository.
+DIR of `--labels` holds one label file per video, and `--videos` can name a list of
+them, one name per line. `run` measures the tracker of the program, and with `--tree`
+and `--python` that of another source tree.
+
+`--detections` names a folder that `evaluation.detect_videos` wrote; the tracker gets
+the detections with a score above `score_thr`. `--noise` makes the detections from the
+labels instead: then the scores compare trackers with each other and say nothing about
+the accuracy of the program on video.
+
+The settings are those of `inference.yaml`. `--settings` names a JSON file whose keys,
+those of its `tracker` section and `score_thr`, replace them.
+
+Outputs hold numbers derived from the labels: keep them out of the repository.
 """
 
 import argparse
@@ -15,7 +24,6 @@ import datetime
 import hashlib
 import json
 import platform
-import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import fields
@@ -25,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import scipy
 
+from config import read_settings
 from evaluation.bdd100k import (
     PROFILES,
     check_split,
@@ -32,7 +41,9 @@ from evaluation.bdd100k import (
     read_video,
     video_counts,
 )
-from evaluation.bootstrap import ALL, METRICS, paired_difference, scores
+from evaluation.bootstrap import ALL, COUNTS, METRICS, paired_difference, scores
+from evaluation.detection_files import commit, digest, read_meta
+from evaluation.detection_files import read_video as detected
 from evaluation.metrics import Counts
 from evaluation.replay import replay
 from evaluation.runner import ROOT, in_tree, load_settings
@@ -48,10 +59,33 @@ def _prepare(path: Path, profile: str, position: int) -> tuple[list, list]:
     return frames, [tuple(detections) for detections in found]
 
 
+def _from_files(path: Path, folder: Path, score_thr: float) -> tuple[list, list]:
+    """Return the labels of a video and its detections above the threshold."""
+    frames = read_video(path)
+    found = detected(folder, path.stem)
+    if len(found) != len(frames):
+        raise SystemExit(
+            f"{path.stem}: {len(found)} frames of detections for {len(frames)} "
+            "frames of labels"
+        )
+    inputs = []
+    for boxes, scores_, labels in found:
+        keep = scores_ > score_thr
+        inputs.append((boxes[keep], labels[keep], scores_[keep]))
+    return frames, inputs
+
+
+def _inputs(job: tuple, args: argparse.Namespace, settings: dict) -> tuple[list, list]:
+    position, path = job
+    if args.detections is None:
+        return _prepare(path, args.noise, position)
+    return _from_files(path, args.detections, settings["score_thr"])
+
+
 def _measure(job: tuple, args: argparse.Namespace, settings: dict) -> dict:
     """Run one video in this process."""
-    position, path = job
-    frames, inputs = _prepare(path, args.noise, position)
+    path = job[1]
+    frames, inputs = _inputs(job, args, settings)
     reported, error = replay(import_inference(), inputs, settings, args.fps)
     return _video(path.stem, frames, reported, error)
 
@@ -64,7 +98,7 @@ def _video(name: str, frames: list, reported: list, error: str | None) -> dict:
 def _in_other_tree(
     paths: list[Path], args: argparse.Namespace, settings: dict
 ) -> list[dict]:
-    prepared = {p.stem: _prepare(p, args.noise, i) for i, p in enumerate(paths)}
+    prepared = {p.stem: _inputs((i, p), args, settings) for i, p in enumerate(paths)}
     inputs = {name: found for name, (_, found) in prepared.items()}
     fps = dict.fromkeys(inputs, args.fps)
     outputs = in_tree(args.tree.resolve(), args.python, inputs, settings, fps)
@@ -90,19 +124,25 @@ def _digest(paths: list[Path], noise: str) -> str:
     return sha.hexdigest()
 
 
-def _commit() -> str:
-    def git(*command: str) -> str:
-        return subprocess.run(
-            ["git", *command], cwd=ROOT, capture_output=True, text=True
-        ).stdout.strip()
-
-    head = git("rev-parse", "--verify", "--quiet", "HEAD") or "unknown"
-    return head + ("+changes" if git("status", "--porcelain") else "")
-
-
 def _tracker(args: argparse.Namespace, settings: dict) -> dict:
     which = "program" if args.tree is None else "program of another tree"
     return {"which": which, "settings": settings, "fps": args.fps}
+
+
+def _source(args: argparse.Namespace, paths: list[Path]) -> dict:
+    """What the tracker got, with a digest that two runs on the same input share."""
+    if args.detections is None:
+        return {
+            "source": "labels + noise",
+            "profile": args.noise,
+            "noise": PROFILES[args.noise]._asdict(),
+            "input_sha256": _digest(paths, args.noise),
+        }
+    return {
+        "source": "detection files",
+        "meta": read_meta(args.detections),
+        "input_sha256": digest(args.detections, [path.stem for path in paths]),
+    }
 
 
 def _report(
@@ -111,7 +151,7 @@ def _report(
     listed = "".join(path.stem + "\n" for path in paths)
     return {
         "date": datetime.date.today().isoformat(),
-        "commit": _commit(),
+        "commit": commit(),
         "command": " ".join(sys.argv),
         "versions": {
             "python": platform.python_version(),
@@ -125,12 +165,7 @@ def _report(
             "frames": sum(video["frames"] for video in videos),
             "list_sha256": hashlib.sha256(listed.encode()).hexdigest(),
         },
-        "detections": {
-            "source": "labels + noise",
-            "profile": args.noise,
-            "noise": PROFILES[args.noise]._asdict(),
-            "input_sha256": _digest(paths, args.noise),
-        },
+        "detections": _source(args, paths),
         "tracker": _tracker(args, settings),
         "scores": scores([video["counts"] for video in videos]),
         "errors": {v["name"]: v["error"] for v in videos if v["error"]},
@@ -160,21 +195,46 @@ def _from_lists(counts: dict) -> dict[str, Counts]:
     }
 
 
+def _shown(key: str, value: float, sign: str = "") -> str:
+    """Write a metric as its tables show it: a fraction in percent, a count as it is."""
+    return f"{value if key in COUNTS else 100 * value:{sign}.1f}"
+
+
 def _line(name: str, values: dict) -> str:
-    return f"| {name} | " + " | ".join(f"{100 * values[k]:.1f}" for k in METRICS) + " |"
+    return f"| {name} | " + " | ".join(_shown(k, values[k]) for k in METRICS) + " |"
+
+
+def _header(first: str) -> str:
+    columns = " | ".join((first, *METRICS))
+    return f"| {columns} |\n|{'---|' * (len(METRICS) + 1)}"
 
 
 def table(found: dict) -> str:
-    """Return the scores of one run as a Markdown table, in percent."""
+    """Return the scores of one run as a Markdown table, in percent but for IDSW."""
     rows = {"all boxes": found[ALL], "mean of the categories": found["mean"]}
     rows.update(found["classes"])
-    lines = ["| Boxes | HOTA | IDF1 | MOTA |", "|---|---|---|---|"]
+    lines = [_header("Boxes")]
     return "\n".join(lines + [_line(name, values) for name, values in rows.items()])
+
+
+def _settings(args: argparse.Namespace) -> dict:
+    """The settings of the measured tree, with those of `--settings` in their place."""
+    settings = load_settings(ROOT if args.tree is None else args.tree.resolve())
+    if args.settings is None:
+        return settings
+    changes = json.loads(args.settings.read_text())
+    if "score_thr" in changes and args.detections is None:
+        raise SystemExit("score_thr applies to --detections, not to --noise")
+    settings.update(changes)
+    if args.tree is None:  # another tree checks its own keys
+        section = {k: v for k, v in settings.items() if k != "score_thr"}
+        read_settings(section, str(args.settings))
+    return settings
 
 
 def run(args: argparse.Namespace) -> None:
     check_split(args.labels, args.official_val)
-    settings = load_settings(ROOT if args.tree is None else args.tree.resolve())
+    settings = _settings(args)
     paths = _paths(args.labels, args.videos)
     if not paths:
         raise SystemExit(f"no label file in {args.labels}")
@@ -191,9 +251,9 @@ def run(args: argparse.Namespace) -> None:
         print(f"The tracker stopped with an error in {len(report['errors'])} videos.")
 
 
-def _interval(values: list[float]) -> str:
-    difference, low, high = (100 * value for value in values)
-    return f"{difference:+.1f} ({low:+.1f} to {high:+.1f})"
+def _interval(key: str, values: list[float]) -> str:
+    difference, low, high = (_shown(key, value, "+") for value in values)
+    return f"{difference} ({low} to {high})"
 
 
 def compare(args: argparse.Namespace) -> None:
@@ -202,9 +262,10 @@ def compare(args: argparse.Namespace) -> None:
         raise SystemExit("the two runs did not get the same detections")
     videos = ([_from_lists(v["counts"]) for v in r["videos"]] for r in (first, second))
     found = paired_difference(*videos, repeats=args.repeats, seed=args.seed)
-    print("| Second minus first | HOTA | IDF1 | MOTA |\n|---|---|---|---|")
+    print(_header("Second minus first"))
     for group, values in found.items():
-        print(f"| {group} | {' | '.join(_interval(values[k]) for k in METRICS)} |")
+        cells = " | ".join(_interval(k, values[k]) for k in METRICS)
+        print(f"| {group} | {cells} |")
 
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:
@@ -214,7 +275,10 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     one.set_defaults(handler=run)
     one.add_argument("--labels", type=Path, required=True, help="folder of one split")
     one.add_argument("--videos", type=Path, help="list of video names; default: all")
-    one.add_argument("--noise", choices=sorted(PROFILES), required=True)
+    source = one.add_mutually_exclusive_group(required=True)
+    source.add_argument("--detections", type=Path, help="folder of detect_videos")
+    source.add_argument("--noise", choices=sorted(PROFILES))
+    one.add_argument("--settings", type=Path, help="JSON file that replaces settings")
     one.add_argument("--out", type=Path, required=True, help="JSON file to write")
     one.add_argument("--fps", type=float, default=5.0, help="of the labelled frames")
     one.add_argument("--jobs", type=int, default=4, help="processes")
