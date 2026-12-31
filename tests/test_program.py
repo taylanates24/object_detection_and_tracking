@@ -20,8 +20,11 @@ import yaml
 
 import inference
 from config import DetectorConfig, read_config
+from tests.time_limit import limited_time  # noqa: F401 - a fixture
 from tracking import Detections
 from video import Frame, Video, open_output
+
+pytestmark = pytest.mark.usefixtures("limited_time")
 
 SIZE = (128, 64)  # width, height
 FRAMES = 12

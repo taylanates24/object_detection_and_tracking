@@ -199,11 +199,14 @@ def test_every_frame_is_in_every_stage_once_and_in_order(
 
     stages = STAGES if save else STAGES[:-1]
     stamps = record["stamps"]
-    assert [len(stamps[stage]) for stage in stages] == [FRAMES] * len(stages)
+    for stage in (*stages, "read", "write"):
+        assert len(stamps[stage]) == FRAMES
     assert ("encode" in stamps) == save
     for number in range(FRAMES):
         times = [time for stage in stages for time in stamps[stage][number]]
         assert times == sorted(times)
+        assert stamps["decode"][number][1] <= stamps["read"][number][1]
+        assert stamps["drawing"][number][1] <= stamps["write"][number][0]
     assert done == ON_CPU * FRAMES
     assert record["split"] == [[1.0, 2.0, 0.5]] * FRAMES
     assert record["tracks"] == [0] + [1] * (FRAMES - 1)  # confirmed on its second frame
@@ -331,11 +334,15 @@ def test_the_measured_program_writes_what_the_program_writes(
 
 def test_the_program_is_as_it_was_after_a_measurement(measured: Any) -> None:
     tracker, draw = inference.Tracker, inference.draw_tracks
+    methods = video.Video.frames, video.Output.write
+    writer = cv2.VideoWriter
 
     measured()
 
     assert inference.open_video is video.open_video
     assert inference.open_output is video.open_output
+    assert (video.Video.frames, video.Output.write) == methods
+    assert cv2.VideoWriter is writer
     assert inference.Tracker is tracker and inference.draw_tracks is draw
 
 
@@ -353,13 +360,15 @@ def _record() -> dict[str, Any]:
     """Four frames that start 10 ms apart and take 25 ms, so they overlap."""
     offsets = {  # of each stage in its frame, milliseconds
         "decode": (0, 2),
+        "read": (1, 2),
         "preprocess": (2, 6),
         "submit": (6, 8),
         "wait": (8, 16),
         "postprocess": (16, 17),
         "tracker": (18, 19),  # 1 ms in no stage before it
         "drawing": (19, 20),
-        "encode": (22, 25),  # and 2 ms here
+        "write": (22, 23),  # and 2 ms here
+        "encode": (22, 25),
     }
     stamps = {
         stage: [[1 + (10 * n + a) / 1000, 1 + (10 * n + b) / 1000] for n in range(4)]
@@ -404,7 +413,7 @@ def test_latency_throughput_and_the_unexplained_rest() -> None:
     assert result["tracks_a_frame"] == pytest.approx(3)
 
 
-def test_the_time_in_which_no_stage_of_any_frame_runs_is_unexplained() -> None:
+def test_the_time_in_which_the_program_is_in_no_stage_is_unexplained() -> None:
     record = _record()
     for spans in record["stamps"].values():  # 50 ms apart: nothing overlaps
         for number, span in enumerate(spans):
@@ -412,8 +421,9 @@ def test_the_time_in_which_no_stage_of_any_frame_runs_is_unexplained() -> None:
 
     result = bench_program.analyze(record, warmup=1)
 
-    # the 3 ms between the stages of a frame and the 25 ms until the next one
-    assert result["unexplained"] == pytest.approx({"ms_a_frame": 28, "share": 28 / 50})
+    # the 3 ms between the stages of a frame and the 28 ms until the next one is read;
+    # that a frame is decoded or encoded in this time does not explain it
+    assert result["unexplained"] == pytest.approx({"ms_a_frame": 31, "share": 31 / 50})
     assert result["stages"]["queued"]["p50"] == pytest.approx(3)
 
     # 10 ms apart, the next frame is worked on in those 3 ms; the last one has none

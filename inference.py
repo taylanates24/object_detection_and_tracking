@@ -153,7 +153,7 @@ def report(frames: int, expected: int, seconds: float, dropped: int) -> None:
     Args:
         frames: The number of frames that were read.
         expected: The number of frames that the header of the video states.
-        seconds: Spent on the frames, from reading the first to writing the last.
+        seconds: Spent on the frames, from reading the first to the complete file.
         dropped: Detections that the tracker could not use.
     """
     if frames:
@@ -205,7 +205,7 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
                     draw_tracks(image, shown, detector.class_names)
                     output.write(frame)  # and the image is not touched any more
                     frames += 1
-            seconds = time.perf_counter() - start
+        seconds = time.perf_counter() - start
     report(frames, video.frame_count, seconds, tracker.dropped_detections)
 
 
