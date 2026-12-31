@@ -52,6 +52,7 @@ include = [
     "drawing.py",
     "inference.py",
     "video.py",
+    "video_threads.py",
 ]
 
 [tool.mypy]
@@ -61,6 +62,7 @@ files = [
     "drawing.py",
     "inference.py",
     "video.py",
+    "video_threads.py",
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",

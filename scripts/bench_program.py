@@ -7,7 +7,7 @@ What is timed is `inference.py` itself. Each turn runs it in a process of its ow
 which the functions it calls are replaced by ones that note when they started and
 ended, so no file of the program changes. The stages of a frame are decoding, preparing,
 submitting the work of the engine, waiting for its outputs, turning them into
-detections, tracking, drawing and writing the video. CUDA events on the stream of the
+detections, tracking, drawing and encoding. CUDA events on the stream of the
 engine split its work into the copy to the GPU, the model and the copy back, without a
 wait that the program does not make. "detect" is the time that the program spends on
 the detections of a frame: preparing, submitting, waiting and the outputs into
@@ -24,6 +24,11 @@ the picture into pinned memory while preparing, submitting is the launch of the 
 and the events give the time of the whole graph, not of its parts. With
 `--compare-no-graph` every case also takes turns without graphs. A turn whose frames
 after the warm-up are not all run as its case says stops the measurement.
+
+Decoding and encoding run in threads of their own, and their times are noted there.
+"read" is the time that the program waits for the next frame, and "write" the time in
+which it hands one over to be encoded. A time that no stage explains is one of the
+program: neither of the two other threads counts for it.
 
 The program lets the GPU work on a frame while it tracks, draws and writes the one
 before. The stages of a frame are then noted as they ran, with those of other frames
@@ -73,10 +78,10 @@ from drawing import draw_tracks
 from scripts import usage
 from scripts.bench_detector import BUSY_MIB, gpu_state
 from tracking import Tracker
-from video import open_output, open_video
+from video import Frame, Output, Video, open_output, open_video
 
 ROOT = Path(__file__).resolve().parents[1]
-# of a frame, in the order they run
+# of a frame, in the order they run; the first and the last in threads of their own
 STAGES = (
     "decode",
     "preprocess",
@@ -87,6 +92,8 @@ STAGES = (
     "drawing",
     "encode",
 )
+# in which the program waits for the other threads, or hands a frame to them
+HANDOVERS = ("read", "write")
 # The work of a frame on the stream, by CUDA events, by the number of its parts: from a
 # CUDA graph, with the input made on the CPU, and with it made on the GPU
 SPLITS = {
@@ -318,13 +325,13 @@ def timed_detector(
 
 
 class _TimedCapture:
-    """A capture of OpenCV whose reads that give a frame are noted as decoding."""
+    """A capture of OpenCV whose reads that give a frame are noted as "decode"."""
 
     def __init__(self, capture: Any, recorder: Recorder) -> None:
         self._capture, self._recorder = capture, recorder
 
-    def get(self, prop: int) -> float:
-        return cast(float, self._capture.get(prop))
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._capture, name)
 
     def read(self) -> tuple[bool, Any]:
         start = time.perf_counter()
@@ -334,11 +341,17 @@ class _TimedCapture:
         return found, frame
 
 
-class _TimedOutput:
-    """An output of `video` whose writes are noted as encoding."""
+class _TimedWriter:
+    """A writer of OpenCV whose writes are noted as "encode"."""
 
-    def __init__(self, output: Any, recorder: Recorder) -> None:
-        self.write = recorder.timed("encode", output.write)
+    fourcc = staticmethod(cv2.VideoWriter.fourcc)
+
+    def __init__(self, writer: Any, recorder: Recorder) -> None:
+        self._writer = writer
+        self.write = recorder.timed("encode", writer.write)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._writer, name)
 
 
 @contextmanager
@@ -360,7 +373,12 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
 
     The engine is not wrapped here: see `timed_engine`.
     """
-    load = inference.load_detector
+    load, read = inference.load_detector, Video.frames
+    opened_writer = cv2.VideoWriter
+
+    class Writer(_TimedWriter):
+        def __init__(self, *target: Any) -> None:
+            super().__init__(opened_writer(*target), recorder)
 
     @contextmanager
     def timed_video(path: str) -> Iterator[Any]:
@@ -368,10 +386,21 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
             capture = _TimedCapture(video.capture, recorder)
             yield video._replace(capture=cast(cv2.VideoCapture, capture))
 
+    def timed_frames(video: Video) -> Iterator[Frame]:
+        frames = read(video)
+        while True:
+            start = time.perf_counter()
+            try:
+                frame = next(frames)
+            except StopIteration:
+                return
+            recorder.add("read", start)
+            yield frame
+
     @contextmanager
     def timed_output(path: str | None, video: Any) -> Iterator[Any]:
         with open_output(path, video) as output:
-            yield output if path is None else _TimedOutput(output, recorder)
+            yield output
             start = time.perf_counter()
         recorder.add("close", start)  # the file is completed on leaving the block
 
@@ -386,6 +415,9 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
 
     changes = [
         (inference, "open_video", timed_video),
+        (cv2, "VideoWriter", Writer),
+        (Video, "frames", timed_frames),
+        (Output, "write", recorder.timed("write", Output.write)),
         (inference, "open_output", timed_output),
         (inference, "draw_tracks", timed_draw),
         (inference, "load_detector", recorder.timed("load", load)),
@@ -542,6 +574,27 @@ def _covered(spans: np.ndarray, start: float, end: float) -> float:
     return float(covered)
 
 
+def _unexplained(spans: np.ndarray, warmup: int) -> tuple[float, float]:
+    """Return the seconds in which the program is in no stage, and all of them.
+
+    They are counted from the last frame of the warm-up to the last one of all, each at
+    the end of its last stage.
+
+    Args:
+        spans: Of the stages of the program itself, (stages, frames, 2).
+        warmup: Frames at the start that are not counted.
+    """
+    ends = spans[..., 1].max(axis=0)
+    seconds = float(ends[-1] - ends[warmup - 1])
+    return seconds - _covered(spans, ends[warmup - 1], ends[-1]), seconds
+
+
+def _milliseconds(spans: np.ndarray) -> np.ndarray:
+    """Return how long every span took."""
+    lengths: np.ndarray = 1000 * (spans[..., 1] - spans[..., 0])
+    return lengths
+
+
 def check_graph(record: dict[str, Any], graph: bool, warmup: int) -> None:
     """Stop unless the frames after the warm-up were run as `graph` says.
 
@@ -583,15 +636,17 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
 
     Returns:
         p50 and p95 of the stages and of the latency, throughput, the part of the
-        time that no stage explains, and the times around the frames.
+        time of the program that no stage explains, and the times around the frames.
     """
     stages = [s for s in STAGES if s != "encode" or s in record["stamps"]]
     spans = _spans(record, stages)
+    handovers = _spans(record, HANDOVERS)
     frames = spans.shape[1]
     if frames <= warmup:
         raise SystemExit(f"The video has {frames} frames, the warm-up {warmup}.")
-    durations = 1000 * (spans[..., 1] - spans[..., 0])
+    durations = _milliseconds(spans)
     columns = dict(zip(stages, durations, strict=True))
+    columns |= dict(zip(HANDOVERS, _milliseconds(handovers), strict=True))
     columns["detect"] = sum(
         columns[stage] for stage in ("preprocess", "submit", "wait", "postprocess")
     )
@@ -602,7 +657,8 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
     columns["queued"] = latency - durations.sum(axis=0)
     columns["to_tracks"] = 1000 * (of_stage["tracker"][:, 1] - of_stage["decode"][:, 1])
     window = float(end[-1] - end[warmup - 1])
-    unexplained = window - _covered(spans, end[warmup - 1], end[-1])
+    own = [of_stage[s] for s in stages if s not in ("decode", "encode")]
+    unexplained = _unexplained(np.array([*own, *handovers]), warmup)
     measured = {name: values[warmup:] for name, values in columns.items()}
     result = {
         "frames": frames - warmup,
@@ -610,8 +666,8 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
         "latency": _percentiles(latency[warmup:]),
         "throughput_fps": (frames - warmup) / window,
         "unexplained": {
-            "ms_a_frame": 1000 * unexplained / (frames - warmup),
-            "share": unexplained / window,
+            "ms_a_frame": 1000 * unexplained[0] / (frames - warmup),
+            "share": unexplained[0] / unexplained[1],
         },
         "run_fps": frames / (record["run"][1] - record["run"][0]),
         "window": [float(end[warmup - 1]), float(end[-1])],

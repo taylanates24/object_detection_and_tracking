@@ -1,14 +1,20 @@
-"""Read and write video files."""
+"""Read and write video files, decoding and encoding in threads beside the program."""
 
 import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import count
 from pathlib import Path
 from typing import NamedTuple
 
 import cv2
 import numpy as np
+
+from video_threads import ReadAhead, WriteBehind
+
+# Frames that wait between a thread and the program, on the way in and on the way out;
+# more add latency and no speed, as a video file always fills the queues
+AHEAD = 1
 
 
 def frame_rate(capture: cv2.VideoCapture, path: str) -> float:
@@ -36,9 +42,13 @@ class Video(NamedTuple):
     fps: float
     size: tuple[int, int]  # width, height
     frame_count: int  # as the header of the file says, which may be wrong
+    decoder: ReadAhead  # reads the capture in its thread
 
     def frames(self) -> Iterator[Frame]:
-        """Yield every frame up to the end of the file."""
+        """Yield every frame up to the end of the file, decoded ahead in a thread."""
+        return self.decoder.run(self._decode())
+
+    def _decode(self) -> Iterator[Frame]:
         for number in count():
             found, image = self.capture.read()
             if not found:
@@ -48,19 +58,19 @@ class Video(NamedTuple):
 
 
 class Output:
-    """Writes frames to a file, or nowhere if there is no writer."""
+    """Writes frames to a file in a thread, or nowhere if there is no encoder."""
 
-    def __init__(self, writer: cv2.VideoWriter | None) -> None:
-        self._writer = writer
+    def __init__(self, encoder: WriteBehind[np.ndarray] | None) -> None:
+        self._encoder = encoder
 
     def write(self, frame: Frame) -> None:
         """Take the next frame of the video.
 
         Its image is no longer the caller's: it may hold another frame at any time
-        after the call.
+        after the call. An error of the thread that writes is raised here or later.
         """
-        if self._writer is not None:
-            self._writer.write(frame.image)
+        if self._encoder is not None:
+            self._encoder.put(frame.image)
 
 
 @contextmanager
@@ -76,7 +86,11 @@ def open_video(path: str) -> Iterator[Video]:
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
         frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-        yield Video(capture, fps, (width, height), frame_count)
+        decoder = ReadAhead("decoding the video", AHEAD)
+        try:
+            yield Video(capture, fps, (width, height), frame_count, decoder)
+        finally:
+            decoder.close()
     finally:
         capture.release()
 
@@ -112,12 +126,18 @@ def open_output(path: str | None, video: Video) -> Iterator[Output]:
         return
     code = cv2.VideoWriter.fourcc(*"mp4v")
     writer = cv2.VideoWriter(path, code, video.fps, video.size)
-    try:
-        if not writer.isOpened():
-            raise SystemExit(
-                f"{path}: cannot be written as a video at {video.fps:g} frames per "
-                "second. Is it an .mp4?"
-            )
-        yield Output(writer)
-    finally:
+    if not writer.isOpened():
         writer.release()
+        raise SystemExit(
+            f"{path}: cannot be written as a video at {video.fps:g} frames per "
+            "second. Is it an .mp4?"
+        )
+    # the thread releases the writer itself, after the last frame
+    encoder = WriteBehind("encoding the video", AHEAD, writer.write, writer.release)
+    try:
+        yield Output(encoder)
+    except BaseException:
+        with suppress(Exception):  # the error of the block is the one to tell
+            encoder.close()
+        raise
+    encoder.close()

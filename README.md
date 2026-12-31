@@ -88,6 +88,8 @@ The three keys of the `detector` section, `model`, `engine` and `score_thr`, mus
 
 `inference.py` reads `inference.yaml`, detects and tracks the objects of the input video and, with `save_video: true`, writes a video of the same size and frame rate. Every box is drawn with its class, the id of its track and its score; the colour follows the id, so an object that changes its id changes its colour (ten colours, then they start over). Sound is not copied.
 
+The video is decoded and the output encoded in two threads beside the program, so neither waits for the other, nor for the detector and the tracker. One frame at most waits between each of them and the program, as more would only add latency. No frame is dropped: a step that is slower than the others holds them up.
+
 The program stops with a message before it loads the model if a key of the config file is unknown, missing or of the wrong type, if the input video cannot be opened, or if the output could not be written: the folder is not there, there is no right to write, or the output is the input video. At the end it logs how many frames it read and how many it finished a second, with reading and writing, and it warns about detections that the tracker could not use and about a video that ended before the number of frames its header states.
 
 Run as a script, the program uses TensorRT:
@@ -243,7 +245,7 @@ The tracker was designed and written for this project. "First version" is the co
 
 Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose. The tests that need PyTorch run in a second job, `export`.
 
-The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core (`tracking/`), the detector (`detection/`) and the program: `config.py`, `config_checks.py`, `drawing.py`, `inference.py` and `video.py`.
+The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core (`tracking/`), the detector (`detection/`) and the program: `config.py`, `config_checks.py`, `drawing.py`, `inference.py`, `video.py` and `video_threads.py`.
 
 The title rule of the golden files also covers the accuracy baseline, `evaluation/baseline.json`.
 
@@ -293,7 +295,7 @@ A [closed pull request](https://github.com/taylanates24/object_detection_and_tra
 
 The metrics are implemented in `evaluation/metrics.py` and compared with [TrackEval](https://github.com/JonathonLuiten/TrackEval). The `trackeval` package on PyPI is a release of the [kovalp/TrackEval](https://github.com/kovalp/TrackEval) fork, not of the original author; it is not a dependency, and `tests/test_metrics.py` says how to run the comparison with it.
 
-`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to writing the output video. CUDA events split the work of the GPU into the copy to the GPU, the kernel that prepares the input if the program uses one, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the time that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
+`scripts/bench_program.py` times the program itself on a video: it runs `inference.py` as it is and notes, from outside, when every stage of every frame started and ended, from decoding to encoding the output video. "read" and "write" are the times in which the program waits for a decoded frame and hands one over to be encoded. CUDA events split the work of the GPU into the copy to the GPU, the kernel that prepares the input if the program uses one, the model and the copy back. It reports p50 and p95 of each stage and of the latency of a frame, the frames a second, the part of the time that no stage explains, and the memory, CPU and GPU use of the run. It runs on Linux and waits until the GPU and the CPUs are free.
 
 ```bash
 python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
@@ -314,6 +316,7 @@ evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.py           the program: detect, track and draw frame by frame
 config.py, video.py, drawing.py    its config file, its video files and its drawing
+video_threads.py       the threads that decode and encode
 config_checks.py       the checks of the keys and values of a YAML file
 inference.yaml         settings of the tracker, the detector and the video
 scripts/               speed measurement of the tracker part, of the engines and of the program
