@@ -323,6 +323,9 @@ class _TimedCapture:
     def __init__(self, capture: Any, recorder: Recorder) -> None:
         self._capture, self._recorder = capture, recorder
 
+    def get(self, prop: int) -> float:
+        return cast(float, self._capture.get(prop))
+
     def read(self) -> tuple[bool, Any]:
         start = time.perf_counter()
         found, frame = self._capture.read()

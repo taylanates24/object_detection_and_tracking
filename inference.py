@@ -15,7 +15,7 @@ import numpy as np
 from config import Config, DetectorConfig, read_config
 from drawing import draw_tracks
 from tracking import Detections, Tracker, Tracks
-from video import check_output, open_output, open_video
+from video import Frame, check_output, open_output, open_video
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class EarlyDetector(Detector, Protocol):
 
 
 # a frame, and what finds the objects in it, or None if it is skipped
-Work = tuple[np.ndarray, Finder | None]
+Work = tuple[Frame, Finder | None]
 
 
 def load_detector(config: DetectorConfig) -> Detector:
@@ -78,7 +78,7 @@ def load_detector(config: DetectorConfig) -> Detector:
 
 
 def start_on_each(
-    frames: Iterable[np.ndarray],
+    frames: Iterable[Frame],
     detector: Detector,
     detects_on: Callable[[int], bool],
 ) -> Generator[Work, None, None]:
@@ -95,11 +95,11 @@ def start_on_each(
     """
     early = detector if isinstance(detector, EarlyDetector) else None
     try:
-        for number, frame in enumerate(frames):
-            if not detects_on(number):
+        for frame in frames:
+            if not detects_on(frame.number):
                 yield frame, None
             else:
-                yield frame, early.start(frame) if early else detector
+                yield frame, early.start(frame.image) if early else detector
     finally:
         if early:
             with suppress(Exception):  # it belongs to a frame that nobody asks for
@@ -199,10 +199,11 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
                 early = isinstance(detector, EarlyDetector)
                 ahead = look_ahead(work) if early else work
                 for frame, found_by in ahead:
-                    tracks = process_frame(frame, found_by, tracker, 1 / video.fps)
+                    image = frame.image
+                    tracks = process_frame(image, found_by, tracker, 1 / video.fps)
                     shown = tracks.visible(settings.keep_lost)
-                    draw_tracks(frame, shown, detector.class_names)
-                    output.write(frame)
+                    draw_tracks(image, shown, detector.class_names)
+                    output.write(frame)  # and the image is not touched any more
                     frames += 1
             seconds = time.perf_counter() - start
     report(frames, video.frame_count, seconds, tracker.dropped_detections)
