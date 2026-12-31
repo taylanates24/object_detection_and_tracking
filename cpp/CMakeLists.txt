@@ -60,6 +60,7 @@ add_library(
   src/model.cpp
   src/postprocess.cpp
   src/resample.cpp
+  src/stamps.cpp
   src/tracker.cpp
   src/yaml_scalar.cpp
   src/yaml_value.cpp)

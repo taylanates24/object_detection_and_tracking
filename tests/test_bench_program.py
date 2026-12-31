@@ -176,7 +176,7 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     _make_video(tmp_path / "in.mp4")
     marks = Marks()
 
-    def run(save: bool = True) -> dict[str, Any]:
+    def run(save: bool = True, real_time: bool = False) -> dict[str, Any]:
         done.clear()
         recorder = bench_program.Recorder()
         engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
@@ -186,7 +186,7 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             lambda section: ModelDetector(MODEL, engine("m"), section.score_thr),
         )
         config = _config(tmp_path, "measured.mp4", save)
-        return bench_program.run_program(config, recorder)
+        return bench_program.run_program(config, recorder, real_time)
 
     return run
 
@@ -397,7 +397,7 @@ def test_latency_throughput_and_the_unexplained_rest() -> None:
     result = bench_program.analyze(_record(), warmup=1)
 
     assert result["frames"] == 3
-    assert result["latency"] == pytest.approx({"p50": 25, "p95": 25})
+    assert result["latency"] == pytest.approx({"p50": 25, "p95": 25, "p99": 25})
     assert result["throughput_fps"] == pytest.approx(100)  # not 1000 / 25
     assert result["stages"]["queued"]["p50"] == pytest.approx(3)
     assert result["stages"]["to_tracks"]["p50"] == pytest.approx(17)  # 2 to 19
@@ -589,7 +589,13 @@ def test_the_command_runs_the_turns_and_writes_the_numbers(
     record = {**_record(), "import_s": 0.25}
     script = (
         "import json, sys, time\n"
-        f"json.dump({record!r}, open(sys.argv[1], 'w'))\n"
+        f"record = {record!r}\n"
+        "time.sleep(0.2)\n"
+        "now = time.perf_counter()\n"  # the clock of the measurement too
+        "record['run'] = [now + at for at in record['run']]\n"
+        "for spans in record['stamps'].values():\n"
+        "    spans[:] = [[now + a, now + b] for a, b in spans]\n"
+        "json.dump(record, open(sys.argv[1], 'w'))\n"
         "print('frames: 4; 22.0 frames a second')\n"
         "time.sleep(0.5)"
     )
@@ -621,7 +627,157 @@ def test_the_command_runs_the_turns_and_writes_the_numbers(
     assert one["summary"]["program_fps"]["median"] == 22
     assert one["summary"]["load_s"]["median"] == pytest.approx(0.75)
     assert one["rounds"][0]["result"]["stamps_ms"]["decode"][0] == [1000, 1002]
+    # the tracks of the first frame were done 1.019 s after the command waited for
+    # 0.2 s, and Python took a moment to start
+    assert 1.219 < one["summary"]["first_frame_s"]["median"] < 11
     assert "throughput, frames a second: 100.0" in capsys.readouterr().out
+
+
+def test_a_live_run_holds_every_frame_back_until_it_is_due(measured: Any) -> None:
+    record = measured(real_time=True)
+
+    stamps = record["stamps"]
+    due = [start for start, _ in stamps["due"]]
+    assert np.diff(due) == pytest.approx([1 / 30] * (FRAMES - 1))
+    assert len(stamps["pace"]) == len(stamps["read"]) == FRAMES
+    started = [start for start, _ in stamps["preprocess"]]
+    assert all(at >= moment for at, moment in zip(started, due, strict=True))
+    result = bench_program.analyze(record, warmup=1)
+    assert "pace" in result["stages"]
+
+
+def test_the_latency_of_the_slowest_frames_is_told_apart() -> None:
+    record = _record()
+    record["stamps"]["encode"][-1][1] += 0.1  # the last frame takes 100 ms more
+
+    latency = bench_program.analyze(record, warmup=1)["latency"]
+
+    assert latency == pytest.approx({"p50": 25, "p95": 115, "p99": 123})
+
+
+def test_no_events_are_queued_beside_the_cpp_program(tmp_path: Path) -> None:
+    alone = ["--run", "m.yaml", "a.engine", "--video", "v.mp4"]
+    beside = _cpp_arguments(tmp_path)
+
+    plans = [
+        bench_program.make_plan(bench_program._arguments(given))
+        for given in (alone, [*alone, "--no-events"], beside)
+    ]
+
+    assert [plan.events for plan in plans] == [True, False, False]
+
+
+def _live_record() -> dict[str, Any]:
+    """`_record`, with frames that were due 4 ms before they were decoded."""
+    record = _record()
+    due = [1 + (10 * n - 4) / 1000 for n in range(4)]
+    record["stamps"]["due"] = [[moment, moment] for moment in due]
+    record["stamps"]["pace"] = [[moment - 0.001, moment] for moment in due]
+    return record
+
+
+def test_a_frame_of_a_live_source_is_timed_from_when_it_is_due() -> None:
+    result = bench_program.analyze(_live_record(), warmup=1)
+
+    # 2 ms of decoding, and 25 + 4 ms from the due moment to the end of the frame
+    assert result["latency"]["p50"] == pytest.approx(31)
+    assert result["stages"]["to_tracks"]["p50"] == pytest.approx(23)  # 19 + 4
+    assert result["stages"]["pace"]["p50"] == pytest.approx(1)
+
+
+def test_a_live_record_needs_the_moment_of_every_frame() -> None:
+    record = _live_record()
+    record["stamps"]["due"].pop()
+
+    with pytest.raises(SystemExit, match="due was seen 3 times"):
+        bench_program.analyze(record, warmup=1)
+
+
+def _cpp_arguments(tmp_path: Path, *more: str) -> list[str]:
+    (tmp_path / "inference").touch()
+    return [
+        *["--run", "models/dfine_s.yaml", "a.engine", "--video", "v.mp4"],
+        *["--cpp", str(tmp_path / "inference"), *more],
+    ]
+
+
+def test_every_case_takes_turns_with_the_cpp_program(tmp_path: Path) -> None:
+    given = _cpp_arguments(tmp_path, "--save-video", "on", "--compare-no-overlap")
+
+    cases = bench_program.make_cases(bench_program._arguments(given), tmp_path)
+
+    program = str(tmp_path / "inference")
+    assert [(case.name, case.program, case.overlap) for case in cases] == [
+        ("a v written", None, True),
+        ("a v written, no overlap", None, False),
+        ("a v written, C++", program, True),
+        ("a v written, C++, no overlap", program, False),
+    ]
+    record = tmp_path / "r.json"
+    command = bench_program.child_command(cases[2], record, events=False)
+    assert command == [
+        *[program, "--infer_cfg", cases[0].config],
+        *["--record", str(record)],
+    ]
+    assert bench_program.child_command(cases[3], record)[-1] == "--no-overlap"
+    assert bench_program.plain_command(cases[2]) == command[:3]
+    assert bench_program.plain_command(cases[0])[1].endswith("inference.py")
+
+
+def test_a_live_case_has_no_overlap_in_either_program(tmp_path: Path) -> None:
+    given = _cpp_arguments(tmp_path, "--save-video", "off", "--real-time")
+
+    cases = bench_program.make_cases(bench_program._arguments(given), tmp_path)
+
+    assert [(case.real_time, case.overlap) for case in cases] == [(True, False)] * 2
+    record = tmp_path / "r.json"
+    for case in cases:
+        command = bench_program.child_command(case, record)
+        assert command[-2:] == ["--no-overlap", "--real-time"]
+
+
+@pytest.mark.parametrize(
+    "more, message",
+    [
+        (["--real-time", "--cost"], "has no --real-time"),
+        (["--real-time", "--compare-no-overlap"], "no overlap to compare with"),
+        (["--cpp", "nowhere"], "there is no program nowhere"),
+    ],
+)
+def test_options_that_do_not_go_together_stop_the_measurement(
+    capsys: pytest.CaptureFixture[str], more: list[str], message: str
+) -> None:
+    given = ["--run", "m.yaml", "a.engine", "--video", "v.mp4", *more]
+
+    with pytest.raises(SystemExit):
+        bench_program._arguments(given)
+
+    assert message in capsys.readouterr().err
+
+
+def test_the_cost_is_measured_for_each_program(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    given = _cpp_arguments(tmp_path, "--cost")
+    cases = bench_program.make_cases(bench_program._arguments(given), tmp_path)
+    turns: list[tuple[str | None, str]] = []
+
+    def turn(case: Any, plan: Any, folder: Path, variant: str) -> dict[str, Any]:
+        turns.append((case.program, variant))
+        return {"program_fps": 1.0, "process_s": 1.0, "disturbed": []}
+
+    monkeypatch.setattr(bench_program, "cost_turn", turn)
+
+    costs = bench_program._costs(cases, bench_program.Plan(1, 1), tmp_path)
+
+    program = str(tmp_path / "inference")
+    assert costs["cost"]["case"] == "a v written"
+    assert costs["cost_cpp"]["case"] == "a v written, C++"
+    assert turns == [(None, one) for one in bench_program.VARIANTS] + [
+        (program, one) for one in bench_program.CPP_VARIANTS
+    ]
 
 
 @pytest.mark.gpu

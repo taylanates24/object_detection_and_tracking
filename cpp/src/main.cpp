@@ -1,6 +1,10 @@
 // The C++ version of inference.py.
 //
 //   inference [--infer_cfg inference.yaml]
+//
+// --record times.json writes when every stage of every frame started and ended,
+// --real-time takes the frames at the rate of the video and --no-overlap finishes a
+// frame before the detector starts on the next one; all three are for measurements.
 
 #include <cstddef>
 #include <memory>

@@ -7,14 +7,18 @@
 #include <cstdio>
 #include <exception>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "drawing.h"
 #include "frames.h"
 #include "picture.h"
+#include "stamps.h"
 #include "tracker.h"
 #include "video.h"
 
@@ -56,6 +60,47 @@ Picture picture_of(const cv::Mat& frame) {
     return {{frame.data, frame.total() * 3}, {frame.rows, frame.cols}};
 }
 
+// The video with the reading of each frame noted.
+class TimedSource : public FrameSource {
+public:
+    TimedSource(FrameSource& source, Stamps& stamps)
+        : source_(source), stamps_(stamps) {}
+
+    bool read(cv::Mat& frame) override {
+        const auto start = Stamps::Clock::now();
+        if (!source_.read(frame)) return false;
+        stamps_.add(Stage::kDecode, start);
+        return true;
+    }
+
+private:
+    FrameSource& source_;
+    Stamps& stamps_;
+};
+
+// The output with the writing of each frame noted.
+class TimedSink : public FrameSink {
+public:
+    TimedSink(FrameSink& sink, Stamps& stamps) : sink_(sink), stamps_(stamps) {}
+
+    void write(const cv::Mat& frame) override {
+        const auto start = Stamps::Clock::now();
+        sink_.write(frame);
+        stamps_.add(Stage::kEncode, start);
+    }
+
+private:
+    FrameSink& sink_;
+    Stamps& stamps_;
+};
+
+// How the frames of a run are worked on.
+struct Pace {
+    double fps;
+    const RunOptions& options;
+    Stamps* stamps;  // a null pointer if nothing is noted
+};
+
 // A frame, and what finds the objects in it, unless it is skipped.
 struct Work {
     cv::Mat* frame;
@@ -66,17 +111,23 @@ struct Work {
 class Loop {
 public:
     Loop(Frames& frames, const Settings& settings, const LoadedDetector& loaded,
-         double fps)
+         const Pace& pace)
         : frames_(frames),
           settings_(settings),
           loaded_(loaded),
           tracker_(settings.tracker),
-          dt_(1 / fps) {}
+          dt_(1 / pace.fps),
+          real_time_(pace.options.real_time),
+          overlap_(pace.options.overlap),
+          stamps_(pace.stamps) {}
 
     // Works on every frame. The detector starts on a frame before the one before it
     // is tracked and drawn.
     void run() {
         std::optional<Work> pending = next();
+        if (!overlap_) {
+            for (; pending; pending = next()) finish(*pending);
+        }
         while (pending) {
             std::optional<Work> following;
             try {
@@ -97,8 +148,11 @@ private:
     // Takes the next frame and starts the detector on it.
     std::optional<Work> next() {
         if (interrupted) throw Interrupted{};
+        const auto start = Stamps::Clock::now();
         cv::Mat* frame = frames_.take();
         if (frame == nullptr) return std::nullopt;
+        note(stamps_, Stage::kRead, start);
+        if (real_time_) wait_until_due();
         Work work{frame, std::nullopt};
         if (settings_.detects_on(read_++)) {
             work.found_by = loaded_.detector->start(picture_of(*frame));
@@ -106,14 +160,35 @@ private:
         return work;
     }
 
+    // Waits for the moment at which a live source would give the next frame; the
+    // first one is there at once.
+    void wait_until_due() {
+        const auto now = Stamps::Clock::now();
+        if (read_ == 0) first_ = now;
+        const std::chrono::duration<double> after(static_cast<double>(read_) * dt_);
+        const auto due =
+            first_ + std::chrono::duration_cast<Stamps::Clock::duration>(after);
+        std::this_thread::sleep_until(due);
+        if (stamps_ == nullptr) return;
+        stamps_->add(Stage::kPace, now);
+        stamps_->add(Stage::kDue, due, due);
+    }
+
     // Tracks the objects of a frame, draws them into it and gives it to be written.
     void finish(const Work& work) {
         std::vector<Detection> found;
         if (work.found_by) found = work.found_by->detect();
+        auto start = Stamps::Clock::now();
         const auto tracks = tracker_.update(work.found_by ? &found : nullptr, dt_);
-        draw_tracks(*work.frame, visible(tracks, settings_.keep_lost, dt_),
-                    loaded_.class_names);
+        note(stamps_, Stage::kTracker, start);
+        const auto shown = visible(tracks, settings_.keep_lost, dt_);
+        start = Stamps::Clock::now();
+        draw_tracks(*work.frame, shown, loaded_.class_names);
+        note(stamps_, Stage::kDrawing, start);
+        if (stamps_ != nullptr) stamps_->shown(shown.size());
+        start = Stamps::Clock::now();
         frames_.give(work.frame);
+        note(stamps_, Stage::kWrite, start);
         ++written_;
     }
 
@@ -122,6 +197,10 @@ private:
     const LoadedDetector& loaded_;
     Tracker tracker_;
     double dt_;  // seconds from a frame to the next
+    bool real_time_;
+    bool overlap_;
+    Stamps* stamps_;
+    Stamps::Clock::time_point first_;  // when the first frame was there
     std::int64_t read_ = 0;
     std::int64_t written_ = 0;
 };
@@ -132,6 +211,7 @@ struct Done {
     std::int64_t expected = 0;  // as the header of the video states
     double seconds = 0;         // from reading the first frame to writing the last
     std::int64_t dropped = 0;   // detections that the tracker could not use
+    Stamps::Clock::time_point closing;  // when only the output was left to write
 };
 
 // Logs what a run did, and warns about what was lost.
@@ -159,14 +239,21 @@ void report(const Done& done) {
 
 // Works on all frames of the video; `output` may be a null pointer.
 Done track_video(InputVideo& video, FrameSink* output, const Settings& settings,
-                 const LoadedDetector& loaded) {
-    Done done{.expected = video.frame_count()};
-    const double fps = video.fps();
+                 const LoadedDetector& loaded, const Pace& pace) {
+    Done done{.expected = video.frame_count(), .closing = {}};
+    FrameSource* source = &video;
+    std::optional<TimedSource> timed_source;
+    std::optional<TimedSink> timed_sink;
+    if (pace.stamps != nullptr) {
+        source = &timed_source.emplace(video, *pace.stamps);
+        if (output != nullptr) output = &timed_sink.emplace(*output, *pace.stamps);
+    }
     const CatchInterrupt caught;
     const auto start = std::chrono::steady_clock::now();
-    Frames frames(video, output);
-    Loop loop(frames, settings, loaded, fps);
+    Frames frames(*source, output);
+    Loop loop(frames, settings, loaded, pace);
     loop.run();
+    done.closing = Stamps::Clock::now();
     frames.finish();
     done.seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -175,45 +262,78 @@ Done track_video(InputVideo& video, FrameSink* output, const Settings& settings,
     return done;
 }
 
-// The config file that the command line names, or nothing if it makes no sense.
-std::optional<std::string> config_path(std::span<char* const> arguments) {
-    constexpr std::string_view kOption = "--infer_cfg";
-    std::string path = "inference.yaml";
+// Writes what was noted in a run that started at `start`.
+void save(const Stamps& stamps, const std::string& path,
+          Stamps::Clock::time_point start) {
+    std::ofstream out(path);
+    stamps.write(out, start, Stamps::Clock::now());
+    out.close();
+    if (!out) throw std::runtime_error(path + ": the times cannot be written here.");
+}
+
+// What the command line says.
+struct Command {
+    std::string config = "inference.yaml";
+    RunOptions options;
+};
+
+// The command of the command line, or nothing if it makes no sense.
+std::optional<Command> parse_command(std::span<char* const> arguments) {
+    constexpr std::string_view kConfig = "--infer_cfg=";
+    Command command;
     for (std::size_t at = 1; at < arguments.size(); ++at) {
         const std::string_view argument = arguments[at];
-        if (argument == kOption && at + 1 < arguments.size()) {
-            path = arguments[++at];
-        } else if (argument.starts_with("--infer_cfg=")) {
-            path = argument.substr(kOption.size() + 1);
+        const bool valued = at + 1 < arguments.size();
+        if (argument == "--infer_cfg" && valued) {
+            command.config = arguments[++at];
+        } else if (argument.starts_with(kConfig)) {
+            command.config = argument.substr(kConfig.size());
+        } else if (argument == "--record" && valued) {
+            command.options.record = arguments[++at];
+        } else if (argument == "--real-time") {
+            command.options.real_time = true;
+        } else if (argument == "--no-overlap") {
+            command.options.overlap = false;
         } else {
             return std::nullopt;
         }
     }
-    return path;
+    return command;
 }
 
 }  // namespace
 
-void run(const Config& config, const Load& load) {
+void run(const Config& config, const Load& load, const RunOptions& options) {
+    const auto begun = Stamps::Clock::now();
+    std::optional<Stamps> stamps;  // it outlives the detector, which notes in it
+    if (options.record) stamps.emplace();
+    Stamps* const noted = stamps ? &*stamps : nullptr;
     InputVideo video(config.input_video);
     check_output(config.output_video, config.input_video);
+    const auto loading = Stamps::Clock::now();
     const LoadedDetector loaded = load(config.detector);
+    note(noted, Stage::kLoad, loading);
+    loaded.detector->record_to(noted);
     std::optional<OutputVideo> output;
     if (config.output_video) output.emplace(*config.output_video, video);
-    const Done done =
-        track_video(video, output ? &*output : nullptr, config.tracking, loaded);
+    const Done done = track_video(video, output ? &*output : nullptr, config.tracking,
+                                  loaded, {video.fps(), options, noted});
     output.reset();  // the file is complete before anything is said about it
+    note(noted, Stage::kClose, done.closing);
     report(done);
+    if (options.record) save(*stamps, *options.record, begun);
 }
 
 int run_command_line(std::span<char* const> arguments, const Load& load) {
-    const std::optional<std::string> path = config_path(arguments);
-    if (!path) {
-        std::cerr << "usage: " << arguments[0] << " [--infer_cfg inference.yaml]\n";
+    const std::optional<Command> command = parse_command(arguments);
+    if (!command) {
+        std::cerr << "usage: " << arguments[0]
+                  << " [--infer_cfg inference.yaml] [--record times.json]"
+                     " [--real-time] [--no-overlap]\n";
         return 2;
     }
     try {
-        run(read_config(*path), load);
+        run(read_config(command->config), load, command->options);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

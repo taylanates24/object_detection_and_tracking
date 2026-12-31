@@ -284,6 +284,8 @@ The program itself needs the preset `gpu`, with the headers and libraries of CUD
 cpp/build/gpu/inference --infer_cfg inference.yaml
 ```
 
+For measurements it also takes `--record times.json`, which writes when every stage of every frame started and ended, `--real-time` and `--no-overlap`; `scripts/bench_program.py` passes them.
+
 ### Accuracy gate
 
 CI runs the tracker on small synthetic scenes and compares HOTA, IDF1 and MOTA with the recorded values. Objects move on simple paths and the detector errors are random, so the scores cannot be compared with published benchmarks.
@@ -303,6 +305,8 @@ python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
 ```
 
 With `--compare-cpu` every case also takes turns with the input prepared on the CPU, and with `--compare-no-overlap` with each frame finished before the next one is read. With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
+
+With `--cpp cpp/build/gpu/inference` every case also takes turns with the C++ program, which notes the same stages on the same clock; no CUDA events are queued for either program then. With `--real-time` the frames are taken at the rate of the video, as a live source gives them, without overlap, and the latency of a frame counts from the moment at which it is due.
 
 ## Project structure
 
