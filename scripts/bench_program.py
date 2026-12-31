@@ -25,6 +25,16 @@ and the events give the time of the whole graph, not of its parts. With
 `--compare-no-graph` every case also takes turns without graphs. A turn whose frames
 after the warm-up are not all run as its case says stops the measurement.
 
+`--cpp PROGRAM` gives every case also to the C++ program, in turns with the Python
+one. It notes its own stages, under the same names and on the same clock
+(`cpp/src/stamps.h`), so one analysis sums up both. It does not split the work of the
+GPU, so no CUDA events are queued for either of them then.
+
+With `--real-time` the frames are taken at the rate of the video, as a live source
+gives them, and every frame is finished before the detector starts on the next one.
+The latency of a frame then counts from the moment at which it is due, plus the time
+of its decoding; "pace" is the time that the program waits for a frame to be due.
+
 Decoding and encoding run in threads of their own, and their times are noted there.
 "read" is the time that the program waits for the next frame, and "write" the time in
 which it hands one over to be encoded. A time that no stage explains is one of the
@@ -102,6 +112,7 @@ SPLITS = {
     4: ("copy_to_gpu", "kernel", "model", "copy_from_gpu"),
 }
 VARIANTS = ("program", "timers", "events", "sampled")  # of --cost
+CPP_VARIANTS = ("program", "timers", "sampled")  # it queues no events
 PROGRAM_LINE = re.compile(r"frames: (\d+); ([\d.]+) frames a second")
 POWERSHELL = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
 # one reading is noisy, and the first ones still see PowerShell start: wait, then take
@@ -367,13 +378,55 @@ def _replaced(changes: list[tuple[Any, str, Any]]) -> Iterator[None]:
             setattr(owner, name, value)
 
 
+def wait_until_due(recorder: Recorder, first: float, after: float) -> None:
+    """Wait for the moment at which a live source gives a frame, and note both.
+
+    Args:
+        recorder: Gets the moment as "due" and the waiting as "pace".
+        first: When the first frame was there.
+        after: Seconds from then to this frame in the video.
+    """
+    now, due = time.perf_counter(), first + after
+    time.sleep(max(0.0, due - now))
+    recorder.add("pace", now)
+    recorder.stamps["due"].append((due, due))
+
+
+def frames_timer(
+    recorder: Recorder, real_time: bool
+) -> Callable[[Video], Iterator[Frame]]:
+    """Return `Video.frames` noting the wait for every frame as "read".
+
+    With `real_time` it gives no frame before it is due.
+    """
+    read = Video.frames
+
+    def timed_frames(video: Video) -> Iterator[Frame]:
+        frames = read(video)
+        first = None
+        while True:
+            start = time.perf_counter()
+            try:
+                frame = next(frames)
+            except StopIteration:
+                return
+            recorder.add("read", start)
+            if real_time:
+                first = time.perf_counter() if first is None else first
+                wait_until_due(recorder, first, frame.number / video.fps)
+            yield frame
+
+    return timed_frames
+
+
 @contextmanager
-def instrumented(recorder: Recorder) -> Iterator[None]:
+def instrumented(recorder: Recorder, real_time: bool = False) -> Iterator[None]:
     """Note the stages of every run of the program inside the block.
 
-    The engine is not wrapped here: see `timed_engine`.
+    With `real_time` every frame is held back until it is due. The engine is not
+    wrapped here: see `timed_engine`.
     """
-    load, read = inference.load_detector, Video.frames
+    load = inference.load_detector
     opened_writer = cv2.VideoWriter
 
     class Writer(_TimedWriter):
@@ -385,17 +438,6 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
         with open_video(path) as video:
             capture = _TimedCapture(video.capture, recorder)
             yield video._replace(capture=cast(cv2.VideoCapture, capture))
-
-    def timed_frames(video: Video) -> Iterator[Frame]:
-        frames = read(video)
-        while True:
-            start = time.perf_counter()
-            try:
-                frame = next(frames)
-            except StopIteration:
-                return
-            recorder.add("read", start)
-            yield frame
 
     @contextmanager
     def timed_output(path: str | None, video: Any) -> Iterator[Any]:
@@ -416,7 +458,7 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
     changes = [
         (inference, "open_video", timed_video),
         (cv2, "VideoWriter", Writer),
-        (Video, "frames", timed_frames),
+        (Video, "frames", frames_timer(recorder, real_time)),
         (Output, "write", recorder.timed("write", Output.write)),
         (inference, "open_output", timed_output),
         (inference, "draw_tracks", timed_draw),
@@ -430,9 +472,11 @@ def instrumented(recorder: Recorder) -> Iterator[None]:
         yield
 
 
-def run_program(config: str, recorder: Recorder) -> dict[str, Any]:
+def run_program(
+    config: str, recorder: Recorder, real_time: bool = False
+) -> dict[str, Any]:
     """Run the program on a config file and return what was noted."""
-    with instrumented(recorder):
+    with instrumented(recorder, real_time):
         start = time.perf_counter()
         inference.main(["--infer_cfg", config])
         end = time.perf_counter()
@@ -454,6 +498,7 @@ def child(arguments: Sequence[str]) -> None:
     parser.add_argument("--cpu-preprocess", action="store_true")
     parser.add_argument("--no-graph", action="store_true")
     parser.add_argument("--no-overlap", action="store_true")
+    parser.add_argument("--real-time", action="store_true")
     options = parser.parse_args(arguments)
     recorder = Recorder()
     start = time.perf_counter()
@@ -473,7 +518,7 @@ def child(arguments: Sequence[str]) -> None:
         resample.runs_on_gpu = lambda model: False
     if options.no_overlap:  # a frame is then asked for as soon as it is started
         inference.look_ahead = iter  # type: ignore[assignment]
-    record = run_program(options.config, recorder)
+    record = run_program(options.config, recorder, options.real_time)
     options.record.write_text(json.dumps({**record, "import_s": imported}))
 
 
@@ -564,6 +609,27 @@ def _split(
     return columns
 
 
+def _latency(
+    record: dict[str, Any], stages: dict[str, np.ndarray], end: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the latency of every frame and the time up to its tracks, in ms.
+
+    A frame of a video is there when it is decoded. A live source gives it when it
+    is due; its decoding is a part of its latency then.
+
+    Args:
+        record: Of `run_program` or of the C++ program.
+        stages: The start and end of every stage in seconds, (frames, 2) each.
+        end: Of the last stage of every frame.
+    """
+    decode, tracked = stages["decode"], stages["tracker"][:, 1]
+    if "due" not in record["stamps"]:
+        return 1000 * (end - decode[:, 0]), 1000 * (tracked - decode[:, 1])
+    due = _spans(record, ("due",))[0, :, 0]
+    decoding = decode[:, 1] - decode[:, 0]
+    return 1000 * (decoding + end - due), 1000 * (tracked - due)
+
+
 def _covered(spans: np.ndarray, start: float, end: float) -> float:
     """Return the seconds from `start` to `end` that are in one of the spans."""
     clipped = np.clip(spans.reshape(-1, 2), start, end)
@@ -640,22 +706,23 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
     """
     stages = [s for s in STAGES if s != "encode" or s in record["stamps"]]
     spans = _spans(record, stages)
-    handovers = _spans(record, HANDOVERS)
+    waits = (*HANDOVERS, "pace") if "due" in record["stamps"] else HANDOVERS
+    handovers = _spans(record, waits)
     frames = spans.shape[1]
     if frames <= warmup:
         raise SystemExit(f"The video has {frames} frames, the warm-up {warmup}.")
     durations = _milliseconds(spans)
     columns = dict(zip(stages, durations, strict=True))
-    columns |= dict(zip(HANDOVERS, _milliseconds(handovers), strict=True))
+    columns |= dict(zip(waits, _milliseconds(handovers), strict=True))
     columns["detect"] = sum(
         columns[stage] for stage in ("preprocess", "submit", "wait", "postprocess")
     )
     of_stage = dict(zip(stages, spans, strict=True))
     columns |= _split(record, of_stage)
     end = spans[-1, :, 1]
-    latency = 1000 * (end - spans[0, :, 0])
+    latency, to_tracks = _latency(record, of_stage, end)
     columns["queued"] = latency - durations.sum(axis=0)
-    columns["to_tracks"] = 1000 * (of_stage["tracker"][:, 1] - of_stage["decode"][:, 1])
+    columns["to_tracks"] = to_tracks
     window = float(end[-1] - end[warmup - 1])
     own = [of_stage[s] for s in stages if s not in ("decode", "encode")]
     unexplained = _unexplained(np.array([*own, *handovers]), warmup)
@@ -663,7 +730,8 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
     result = {
         "frames": frames - warmup,
         "stages": {name: _percentiles(v) for name, v in measured.items()},
-        "latency": _percentiles(latency[warmup:]),
+        "latency": _percentiles(latency[warmup:])
+        | {"p99": float(np.percentile(latency[warmup:], 99))},
         "throughput_fps": (frames - warmup) / window,
         "unexplained": {
             "ms_a_frame": 1000 * unexplained[0] / (frames - warmup),
@@ -787,6 +855,8 @@ class Case(NamedTuple):
     cpu: bool = False  # the input is made on the CPU even if it could be on the GPU
     graph: bool = True  # an input made on the GPU may be run from a CUDA graph
     overlap: bool = True  # the GPU may work on a frame during the one before
+    program: str | None = None  # the C++ program; None for the Python one
+    real_time: bool = False  # the frames are taken at the rate of the video
 
 
 def wait_until_free(plan: Plan) -> dict[str, Any]:
@@ -802,16 +872,32 @@ def wait_until_free(plan: Plan) -> dict[str, Any]:
         time.sleep(10)
 
 
+def plain_command(case: Case) -> list[str]:
+    """Return the command of the program of a case as it is."""
+    program = [case.program] if case.program else [sys.executable]
+    if not case.program:
+        program.append(str(ROOT / "inference.py"))
+    return [*program, "--infer_cfg", case.config]
+
+
 def child_command(case: Case, record: Path, events: bool = True) -> list[str]:
-    command = [sys.executable, "-m", "scripts.bench_program", "--child"]
-    command += [case.config, str(record)]
-    if case.cpu:
-        command.append("--cpu-preprocess")
-    if not case.graph:
-        command.append("--no-graph")
+    """Return the command of a turn that writes its times to the file `record`."""
+    if case.program:
+        command = [*plain_command(case), "--record", str(record)]
+    else:
+        command = [sys.executable, "-m", "scripts.bench_program", "--child"]
+        command += [case.config, str(record)]
+        if case.cpu:
+            command.append("--cpu-preprocess")
+        if not case.graph:
+            command.append("--no-graph")
+        if not events:
+            command.append("--no-events")
     if not case.overlap:
         command.append("--no-overlap")
-    return command if events else [*command, "--no-events"]
+    if case.real_time:
+        command.append("--real-time")
+    return command
 
 
 def _program_fps(log: str) -> float:
@@ -826,6 +912,7 @@ def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
     """Run one case once and watch it."""
     before = wait_until_free(plan)
     record_path, log = folder / "record.json", folder / "log.txt"
+    launched = time.perf_counter()
     watched = usage.watch(child_command(case, record_path, plan.events), log)
     if watched.returncode:
         raise SystemExit(f"{case.name} failed:\n{log.read_text()[-3000:]}")
@@ -834,6 +921,8 @@ def take_turn(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
     check_overlap(record, case.overlap, plan.warmup)
     result = analyze(record, plan.warmup)
     result["load_s"] = result.get("load_s", 0) + record["import_s"]
+    # from the start of the command to the tracks of the first frame
+    result["first_frame_s"] = record["stamps"]["tracker"][0][1] - launched
     origin = record["run"][0]
     result["stamps_ms"] = {
         stage: [[round(1000 * (a - origin), 3), round(1000 * (b - origin), 3)]
@@ -932,8 +1021,7 @@ def cost_turn(case: Case, plan: Plan, folder: Path, variant: str) -> dict[str, A
     log = folder / "log.txt"
     command = child_command(case, folder / "record.json", variant != "timers")
     if variant == "program":
-        command = [sys.executable, str(ROOT / "inference.py")]
-        command += ["--infer_cfg", case.config]
+        command = plain_command(case)
     start = time.perf_counter()
     if variant == "sampled":
         if usage.watch(command, log).returncode:
@@ -956,7 +1044,7 @@ def cost_turn(case: Case, plan: Plan, folder: Path, variant: str) -> dict[str, A
 def measure_cost(case: Case, plan: Plan, folder: Path) -> dict[str, Any]:
     """Compare the program as it is with the measured one, taking turns."""
     take = partial(cost_turn, case, plan, folder)
-    measured = measure(VARIANTS, plan.rounds, take)
+    measured = measure(CPP_VARIANTS if case.program else VARIANTS, plan.rounds, take)
     joined = {}
     for name, ran in measured.items():
         clean = [one for one in ran if not one["disturbed"]] or ran
@@ -990,6 +1078,24 @@ def video_facts(path: str) -> dict[str, Any]:
     return facts
 
 
+def _turns(case: Case, options: argparse.Namespace) -> list[Case]:
+    """Return a case and what takes turns with it."""
+    cases = [case]
+    if options.compare_no_overlap:
+        cases.append(case._replace(name=f"{case.name}, no overlap", overlap=False))
+    if options.compare_no_graph:
+        cases.append(case._replace(name=f"{case.name}, no graph", graph=False))
+    if options.compare_cpu:
+        cases.append(case._replace(name=f"{case.name}, CPU input", cpu=True))
+    if options.cpp:
+        program = str(options.cpp.resolve())
+        cases.append(case._replace(name=f"{case.name}, C++", program=program))
+        if options.compare_no_overlap:
+            name = f"{case.name}, C++, no overlap"
+            cases.append(cases[-1]._replace(name=name, overlap=False))
+    return cases
+
+
 def make_cases(options: argparse.Namespace, folder: Path) -> list[Case]:
     """Write the config file of every case."""
     base = yaml.safe_load(options.infer_cfg.read_text())
@@ -1017,16 +1123,9 @@ def make_cases(options: argparse.Namespace, folder: Path) -> list[Case]:
                 path = folder / f"{number}.yaml"
                 path.write_text(yaml.safe_dump(config))
                 case = Case(name, str(path), output if save else None)
-                cases.append(case)
-                if options.compare_no_overlap:
-                    other = case._replace(name=f"{name}, no overlap", overlap=False)
-                    cases.append(other)
-                if options.compare_no_graph:
-                    other = case._replace(name=f"{name}, no graph", graph=False)
-                    cases.append(other)
-                if options.compare_cpu:
-                    other = case._replace(name=f"{name}, CPU input", cpu=True)
-                    cases.append(other)
+                if options.real_time:
+                    case = case._replace(real_time=True, overlap=False)
+                cases += _turns(case, options)
     if len({case.name for case in cases}) != len(cases):
         raise SystemExit("The engine files and the videos need different names.")
     return cases
@@ -1048,6 +1147,8 @@ def _table(name: str, one: dict[str, Any]) -> str:
     rows = {**one["stages"], "latency": one["latency"]}
     for stage, value in rows.items():
         lines.append(f"{stage:18}{_cell(value['p50']):>22}{_cell(value['p95']):>22}")
+    lines.append(f"latency p99 ms: {_cell(one['latency']['p99'])}")
+    lines.append(f"first frame done after s: {_cell(one.get('first_frame_s'))}")
     lines.append(f"throughput, frames a second: {_cell(one['throughput_fps'], 1)}")
     share = one["unexplained"]["share"]["median"]
     lines.append(
@@ -1055,10 +1156,26 @@ def _table(name: str, one: dict[str, Any]) -> str:
         f"{100 * share:.1f}% of the time"
     )
     window = one["resources"]["window"]
-    for key in ("ram_peak_mib", "cpu_mean_percent", "vram_peak_mib"):
+    keys = ("ram_peak_mib", "pss_peak_mib", "cpu_mean_percent", "vram_peak_mib")
+    for key in keys:
         lines.append(f"{key}: {_cell(window.get(key), 0)}")
     lines.append(f"gpu_busy_mean_percent: {_cell(window.get('gpu_busy_mean_percent'))}")
     return "\n".join(lines)
+
+
+def _contradiction(options: argparse.Namespace) -> str | None:
+    """Say what is wrong with the options together, if anything is."""
+    if min(options.rounds, options.warmup) < 1:
+        return "--rounds and --warmup need 1 or more"
+    if options.cost and options.save_video == "off":
+        return "--cost compares the videos; --save-video off writes none"
+    if options.real_time and options.cost:
+        return "--cost runs the program as it is, which has no --real-time"
+    if options.real_time and options.compare_no_overlap:
+        return "--real-time has no overlap to compare with"
+    if options.cpp and not options.cpp.is_file():
+        return f"there is no program {options.cpp}"
+    return None
 
 
 def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
@@ -1097,6 +1214,16 @@ def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
         help="run every case also with each frame finished before the next, in turns",
     )
     parser.add_argument(
+        "--cpp",
+        type=Path,
+        help="the C++ program; every case takes turns with it, without CUDA events",
+    )
+    parser.add_argument(
+        "--real-time",
+        action="store_true",
+        help="take the frames at the rate of the video, without overlap",
+    )
+    parser.add_argument(
         "--no-events",
         action="store_true",
         help="queue no CUDA events; the work of the GPU is then not split",
@@ -1116,18 +1243,37 @@ def _arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, help="write the numbers to this JSON")
     options = parser.parse_args(arguments)
-    if min(options.rounds, options.warmup) < 1:
-        parser.error("--rounds and --warmup need 1 or more")
-    if options.cost and options.save_video == "off":
-        parser.error("--cost compares the videos; --save-video off writes none")
+    if wrong := _contradiction(options):
+        parser.error(wrong)
     return options
+
+
+def _costs(cases: list[Case], plan: Plan, folder: Path) -> dict[str, Any]:
+    """Measure what the measurement costs, on the first written case of each
+    program."""
+    first: dict[str, Case] = {}
+    for case in cases:
+        if case.output:
+            first.setdefault("cost_cpp" if case.program else "cost", case)
+    costs = {}
+    for key, case in first.items():
+        costs[key] = measure_cost(case, plan, folder)
+        print(json.dumps({**costs[key], "rounds": None}, indent=2))
+    return costs
+
+
+def make_plan(options: argparse.Namespace) -> Plan:
+    """Return how the cases are run; beside the C++ program without events, as it
+    queues none."""
+    events = not (options.no_events or options.cpp)
+    plan = Plan(options.rounds, options.warmup, options.max_host_cpu)
+    return plan._replace(events=events)
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
     """Run the measurement with the arguments of the command line."""
     options = _arguments(arguments)
-    plan = Plan(options.rounds, options.warmup, options.max_host_cpu)
-    plan = plan._replace(events=not options.no_events)
+    plan = make_plan(options)
     report: dict[str, Any] = {
         "python": platform.python_version(),
         "opencv": cv2.__version__,
@@ -1139,9 +1285,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
         cases = make_cases(options, folder)
         report["gpu"] = gpu_state()
         if options.cost:
-            written = next(case for case in cases if case.output)
-            report["cost"] = measure_cost(written, plan, folder)
-            print(json.dumps({**report["cost"], "rounds": None}, indent=2))
+            report |= _costs(cases, plan, folder)
         else:
             by_name = {case.name: case for case in cases}
             measured = measure(

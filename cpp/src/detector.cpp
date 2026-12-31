@@ -7,8 +7,11 @@
 
 std::vector<Detection> Started::detect() const {
     const RawOutputs& raw = outputs();
-    return postprocess({raw.boxes, raw.scores, detector_->work_->classes()}, scale_,
-                       detector_->score_threshold_);
+    const auto start = Stamps::Clock::now();
+    auto found = postprocess({raw.boxes, raw.scores, detector_->work_->classes()},
+                             scale_, detector_->score_threshold_);
+    note(detector_->stamps_, Stage::kPostprocess, start);
+    return found;
 }
 
 Detector::Detector(std::unique_ptr<GpuWork> work, double score_threshold,
@@ -29,12 +32,17 @@ Started Detector::start(const Picture& picture) {
     check_picture(picture);
     wait();  // the work below uses the same memory
     prepare_for(picture.size);
+    auto at = Stamps::Clock::now();
     work_->stage(picture);
+    note(stamps_, Stage::kPreprocess, at);
+    at = Stamps::Clock::now();
     if (captured_) {
         work_->launch();
     } else {
         work_->queue();
     }
+    note(stamps_, Stage::kSubmit, at);
+    if (stamps_ != nullptr) stamps_->graphed(captured_);
     size_ = picture.size;
     running_ = true;
     // deferred: it runs once, in the first `get`, which keeps the outputs or the error
@@ -79,6 +87,9 @@ void Detector::capture() {
 
 RawOutputs Detector::take() {
     running_ = false;  // also after an error: the next picture can still be run
+    const auto start = Stamps::Clock::now();
     work_->wait();
-    return work_->fetch();
+    RawOutputs outputs = work_->fetch();
+    note(stamps_, Stage::kWait, start);
+    return outputs;
 }

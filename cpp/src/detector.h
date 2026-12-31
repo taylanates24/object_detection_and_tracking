@@ -13,6 +13,7 @@
 #include "picture.h"
 #include "postprocess.h"
 #include "resample.h"
+#include "stamps.h"
 
 // What a model gave for one picture, in memory of its own.
 struct RawOutputs {
@@ -78,6 +79,10 @@ public:
     Detector& operator=(const Detector&) = delete;
     ~Detector();
 
+    // From now on notes its stages and whether each run was one piece. `stamps`
+    // must outlive this.
+    void record_to(Stamps* stamps) { stamps_ = stamps; }
+
     // Queues the work on a picture. The picture is copied before the call returns, so
     // it may be drawn on after it. The outputs of the picture before are taken first;
     // an error of its run is thrown here too.
@@ -97,6 +102,7 @@ private:
 
     std::unique_ptr<GpuWork> work_;
     double score_threshold_;
+    Stamps* stamps_ = nullptr;
     bool capturing_;
     bool captured_ = false;     // for pictures of `size_`
     std::optional<Size> size_;  // of the picture before

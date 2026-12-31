@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,6 +23,13 @@ using Load = std::function<LoadedDetector(const DetectorConfig&)>;
 // frame, and what was not written yet is left.
 struct Interrupted {};
 
+// What the config file does not say; all but the first are for measurements.
+struct RunOptions {
+    std::optional<std::string> record;  // file that gets the times of the stages
+    bool real_time = false;             // frames are taken at the rate of the video
+    bool overlap = true;  // the detector starts before the frame before is done
+};
+
 // Tracks the objects of the input video and writes the output video.
 //
 // The detector works on a frame while the one before it is tracked and drawn. Frames
@@ -30,7 +38,7 @@ struct Interrupted {};
 // A model takes long to load, so `load` is called after the files are checked. The
 // output file is opened only after it, so a model that does not load leaves an older
 // output as it is.
-void run(const Config& config, const Load& load);
+void run(const Config& config, const Load& load, const RunOptions& options = {});
 
 // The program: reads the command line and the config file, and runs. Returns the exit
 // code. The first argument is its name.
