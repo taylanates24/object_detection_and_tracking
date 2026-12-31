@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <latch>
 #include <limits>
 #include <opencv2/core.hpp>
 #include <stdexcept>
@@ -30,13 +32,32 @@ public:
         if (next_ == count_) return false;
         frame.create(2, 2, CV_32SC1);  // the memory of the slot is used again
         frame.setTo(next_++);
+        ++reads;
         return true;
     }
+
+    std::atomic<int> reads = 0;  // frames that were read
 
 private:
     int next_ = 0;
     int count_;
     int fails_at_;
+};
+
+// Stands in the read of the frame `held` until the gate opens.
+class Held : public Numbers {
+public:
+    Held(int count, int held) : Numbers(count), held_(held) {}
+
+    bool read(cv::Mat& frame) override {
+        if (reads == held_) gate.wait();
+        return Numbers::read(frame);
+    }
+
+    std::latch gate{1};
+
+private:
+    int held_;
 };
 
 // Notes the numbers of the frames as they are when they are done with.
@@ -57,6 +78,34 @@ private:
     int milliseconds_;
     int fails_at_;
 };
+
+// Writes nothing until the gate opens.
+class Gated : public FrameSink {
+public:
+    explicit Gated(int fails_at = -1) : written_(0, fails_at) {}
+
+    void write(const cv::Mat& frame) override {
+        gate.wait();
+        written_.write(frame);
+    }
+
+    const std::vector<int>& numbers() const { return written_.numbers; }
+
+    std::latch gate{1};
+
+private:
+    Written written_;
+};
+
+// Takes frames and gives them back in a thread, and notes how many it gave.
+std::thread give_in_a_thread(Frames& frames, int count, std::atomic<int>& given) {
+    return std::thread([&frames, count, &given] {
+        for (int number = 0; number < count; ++number) {
+            frames.give(frames.take());
+            ++given;
+        }
+    });
+}
 
 std::vector<int> up_to(int count) {
     std::vector<int> numbers;
@@ -110,6 +159,79 @@ TEST(FramesTest, NoFrameIsLostWhenTheProgramIsTheSlowOne) {
     EXPECT_EQ(pass_all(frames, 2), up_to(30));
     frames.finish();
     EXPECT_EQ(sink.numbers, up_to(30));
+}
+
+// One frame waits to be taken, and the reader holds the one that it read after it.
+TEST(FramesTest, TheReaderIsOneFrameAheadOfTheQueue) {
+    Numbers source(100);
+    Frames frames(source, nullptr);
+
+    stand_still(200);
+    EXPECT_EQ(source.reads, 2);
+    frames.give(frames.take());
+    stand_still(200);
+    EXPECT_EQ(source.reads, 3);
+}
+
+// One frame is in the writer and one waits for it; the program waits with the third.
+TEST(FramesTest, TheProgramWaitsWhileAFrameWaitsToBeWritten) {
+    Numbers source(100);
+    Gated sink;
+    Frames frames(source, &sink);
+    std::atomic<int> given = 0;
+    std::thread program = give_in_a_thread(frames, 3, given);
+
+    stand_still(200);
+    EXPECT_EQ(given, 2);
+    sink.gate.count_down();
+    program.join();
+    frames.finish();
+    EXPECT_EQ(sink.numbers(), up_to(3));
+}
+
+TEST(FramesTest, AnErrorOfWritingWakesTheProgramThatWaitsToGive) {
+    Numbers source(100);
+    Gated sink(0);
+    Frames frames(source, &sink);
+    std::atomic<int> given = 0;
+    std::thread program = give_in_a_thread(frames, 3, given);
+
+    stand_still(200);
+    sink.gate.count_down();
+    program.join();
+    EXPECT_THROW(frames.finish(), std::runtime_error);
+}
+
+// The program stops early, and the reader has a frame for which there is no room.
+TEST(FramesTest, TheyCanGoWhileTheReaderWaits) {
+    Numbers source(100);
+    {
+        const Frames frames(source, nullptr);
+        stand_still(100);
+    }
+    EXPECT_LT(source.reads, 100);
+}
+
+// The program stops while a frame is read and one is written: the slot that the writer
+// gives back is not read into any more.
+TEST(FramesTest, NothingMoreIsReadWhenTheyGo) {
+    Held source(100, 2);
+    Gated sink;
+    std::thread opens;
+    {
+        Frames frames(source, &sink);
+        frames.give(frames.take());
+        stand_still(100);  // the reader is in its third read
+        opens = std::thread([&source, &sink] {
+            stand_still(100);
+            sink.gate.count_down();
+            stand_still(100);
+            source.gate.count_down();
+        });
+    }
+    opens.join();
+    EXPECT_EQ(source.reads, 3);
+    EXPECT_EQ(sink.numbers(), up_to(1));
 }
 
 TEST(FramesTest, WithoutASinkTheSlotsAreReadIntoAgain) {

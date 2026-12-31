@@ -15,7 +15,8 @@ Frames::Frames(FrameSource& source, FrameSink* sink) : writes_(sink != nullptr) 
 }
 
 Frames::~Frames() {
-    free_.discard();  // the reader ends after the frame that it is on
+    free_.discard();  // the reader ends after the frame that it is on,
+    read_.discard();  // also if it waits for room for it
     to_write_.close();
     if (writer_.joinable()) writer_.join();
     reader_.join();
@@ -65,6 +66,7 @@ void Frames::write_all(FrameSink& sink) {
     } catch (...) {
         write_error_ = std::current_exception();
         write_failed_ = true;
+        to_write_.discard();  // nothing waits to give a frame
         free_.close();  // the reader ends, which wakes up whoever waits for a frame
     }
 }
