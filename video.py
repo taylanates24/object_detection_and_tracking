@@ -3,6 +3,7 @@
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import count
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,6 +21,14 @@ def frame_rate(capture: cv2.VideoCapture, path: str) -> float:
     return fps
 
 
+class Frame(NamedTuple):
+    """A frame of a video."""
+
+    number: int  # from 0, in the order of the video
+    seconds: float  # when it is shown, as the file says
+    image: np.ndarray  # height x width x 3, blue first
+
+
 class Video(NamedTuple):
     """An open video file."""
 
@@ -28,13 +37,14 @@ class Video(NamedTuple):
     size: tuple[int, int]  # width, height
     frame_count: int  # as the header of the file says, which may be wrong
 
-    def frames(self) -> Iterator[np.ndarray]:
+    def frames(self) -> Iterator[Frame]:
         """Yield every frame up to the end of the file."""
-        while True:
-            found, frame = self.capture.read()
+        for number in count():
+            found, image = self.capture.read()
             if not found:
                 return
-            yield frame
+            seconds = self.capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            yield Frame(number, seconds, image)
 
 
 class Output:
@@ -43,9 +53,14 @@ class Output:
     def __init__(self, writer: cv2.VideoWriter | None) -> None:
         self._writer = writer
 
-    def write(self, frame: np.ndarray) -> None:
+    def write(self, frame: Frame) -> None:
+        """Take the next frame of the video.
+
+        Its image is no longer the caller's: it may hold another frame at any time
+        after the call.
+        """
         if self._writer is not None:
-            self._writer.write(frame)
+            self._writer.write(frame.image)
 
 
 @contextmanager

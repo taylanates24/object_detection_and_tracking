@@ -43,6 +43,7 @@ from tests.golden.model import harness  # noqa: E402
 from tests.golden.model.compare import Record, same_objects  # noqa: E402
 from tests.golden.model.records import PICTURES_CSV, read_record  # noqa: E402
 from tracking import Tracker  # noqa: E402
+from video import Frame  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -171,9 +172,11 @@ def test_images_that_overlap_on_the_gpu_give_what_they_give_one_by_one(
     expected = [program.detect(image) for image in images]
     one_by_one, overlapping = Tracker(), Tracker()
 
-    work = inference.start_on_each(images, program, lambda number: True)
+    frames = (Frame(n, n / harness.FPS, image) for n, image in enumerate(images))
+    work = inference.start_on_each(frames, program, lambda number: True)
     seen = 0
-    for number, (image, finder) in enumerate(inference.look_ahead(work)):
+    for frame, finder in inference.look_ahead(work):
+        number, image = frame.number, frame.image
         assert finder is not None
         found = finder.detect(image)
         tracks = inference.process_frame(image, finder, overlapping, 1 / harness.FPS)

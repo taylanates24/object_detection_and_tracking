@@ -8,7 +8,8 @@ import logging
 import os
 import sys
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,6 +21,7 @@ import yaml
 import inference
 from config import DetectorConfig, read_config
 from tracking import Detections
+from video import Frame, Video, open_output
 
 SIZE = (128, 64)  # width, height
 FRAMES = 12
@@ -234,6 +236,37 @@ def test_a_detector_that_starts_early_changes_no_frame(
     np.testing.assert_array_equal(frames, expected)
 
 
+@both_kinds
+def test_a_frame_that_was_written_is_not_touched_again(
+    program: Callable, monkeypatch: pytest.MonkeyPatch, kind: type[Detector]
+) -> None:
+    """Its image may be used for another frame then; here it turns white at once."""
+
+    def written(spoil: bool) -> list[np.ndarray]:
+        images = []
+
+        @contextmanager
+        def kept(path: str, source: Video) -> Iterator[types.SimpleNamespace]:
+            with open_output(None, source) as output:
+
+                def write(frame: Frame) -> None:
+                    images.append(frame.image.copy())
+                    if spoil:
+                        frame.image[:] = 255
+                    output.write(frame)
+
+                yield types.SimpleNamespace(write=write)
+
+        monkeypatch.setattr(inference, "open_output", kept)
+        program(kind(_moving))
+        return images
+
+    expected = written(spoil=False)
+
+    assert [_number(image) for image in expected] == list(range(FRAMES))
+    np.testing.assert_array_equal(written(spoil=True), expected)
+
+
 def test_the_next_frame_is_started_before_one_is_tracked(program: Callable) -> None:
     detector = Early()
 
@@ -275,13 +308,16 @@ def test_what_was_started_is_waited_for_when_the_program_stops(
 
 @pytest.mark.parametrize("count", [0, 1, 2])
 def test_a_short_video_is_worked_on_to_its_end(count: int) -> None:
-    images = [np.full((32, 32, 3), GREY_STEP * n, np.uint8) for n in range(count)]
+    frames = [
+        Frame(n, n / FPS, np.full((32, 32, 3), GREY_STEP * n, np.uint8))
+        for n in range(count)
+    ]
     detector = Early()
 
-    started = inference.start_on_each(images, detector, lambda number: True)
+    started = inference.start_on_each(frames, detector, lambda number: True)
     found = [
-        (_number(image), len(finder.detect(image).labels))
-        for image, finder in inference.look_ahead(started)
+        (_number(frame.image), len(finder.detect(frame.image).labels))
+        for frame, finder in inference.look_ahead(started)
     ]
 
     assert found == [(number, 1) for number in range(count)]
