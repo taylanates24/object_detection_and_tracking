@@ -5,7 +5,9 @@
 #
 # Name the folder in SORT_LIBRARIES to build the program. FFmpeg and OpenCV are those
 # of the Python package opencv-python-headless, so both versions read, draw and write
-# the same frames. FFmpeg is built with its LGPL parts only.
+# the same frames. FFmpeg is built with its LGPL parts only, and with NVENC, the video
+# encoder of NVIDIA, which that package lacks. Building it needs no NVIDIA software:
+# FFmpeg gets the headers of nv-codec-headers (MIT) and loads the driver when it runs.
 #
 # Needs curl, cmake, ninja, a C++ compiler, make, nasm and pkg-config. The sources are
 # downloaded and checked against their recorded SHA-256, and are removed at the end.
@@ -32,15 +34,24 @@ source_of() {
     tar -xf "$work/$name.archive" -C "$work/$name" --strip-components=1
 }
 
+# The headers of the codec interfaces of NVIDIA; only FFmpeg is compiled with them.
+install_nv_codec_headers() {
+    source_of nv-codec-headers \
+        https://github.com/FFmpeg/nv-codec-headers/releases/download/n13.1.15.0/nv-codec-headers-13.1.15.0.tar.gz \
+        52532ceade3d5c1af62624986f13cf01b63c910576b08c0c278756c5e4b41ad0
+    make -C "$work/nv-codec-headers" PREFIX="$work/ffnvcodec" install
+}
+
 build_ffmpeg() {
     source_of ffmpeg https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz \
         8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
     mkdir "$work/ffmpeg-build"
     (
         cd "$work/ffmpeg-build"
-        "$work/ffmpeg/configure" --prefix="$prefix/ffmpeg" --enable-shared \
-            --disable-static --enable-pic --enable-rpath --disable-autodetect \
-            --disable-programs --disable-doc --disable-avdevice --disable-avfilter
+        PKG_CONFIG_PATH=$work/ffnvcodec/lib/pkgconfig "$work/ffmpeg/configure" \
+            --prefix="$prefix/ffmpeg" --enable-shared --disable-static --enable-pic \
+            --enable-rpath --disable-autodetect --disable-programs --disable-doc \
+            --disable-avdevice --disable-avfilter --enable-ffnvcodec --enable-nvenc
         make -j"$jobs"
         make install
     )
@@ -81,6 +92,7 @@ build_googletest() {
     cmake --install "$work/googletest-build"
 }
 
+install_nv_codec_headers
 build_ffmpeg
 build_opencv
 build_googletest

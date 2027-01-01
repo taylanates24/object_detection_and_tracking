@@ -264,7 +264,7 @@ The tests of the TensorRT engine need a GPU, so CI does not run them. With `requ
 
 A C++ version of the program is in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec; as in `inference.py`, one frame at most waits between each of them and the program. It gives the same numbers as the Python code, to the last bit, and on the same detections it writes the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow.
 
-Building it needs CMake 3.28, Ninja and a C++20 compiler. CMake downloads yaml-cpp 0.9.0. OpenCV 5.1.0, with the FFmpeg of the Python package, and GoogleTest 1.18.0 are built once by a script, which also needs make, nasm and pkg-config:
+Building it needs CMake 3.28, Ninja and a C++20 compiler. CMake downloads yaml-cpp 0.9.0. OpenCV 5.1.0, with the FFmpeg of the Python package, and GoogleTest 1.18.0 are built once by a script, which also needs make, nasm and pkg-config. The script adds NVENC to FFmpeg, for which it downloads the headers of [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) (MIT):
 
 ```bash
 cpp/libraries.sh ~/sort-libraries   # takes a while
