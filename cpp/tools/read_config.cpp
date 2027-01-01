@@ -33,7 +33,8 @@ Entry entry(const std::string& key, const std::optional<Type>& value) {
 }
 
 Value config_value(const std::string& path) {
-    const auto [tracking, detector, input_video, output_video] = read_config(path);
+    const auto [tracking, detector, input_video, output_video, encoder] =
+        read_config(path);
     List detects_on(7);
     for (std::size_t number = 0; number < detects_on.size(); ++number) {
         detects_on[number].data = tracking.detects_on(static_cast<int>(number));
@@ -50,6 +51,8 @@ Value config_value(const std::string& path) {
         entry("score_thr", detector.score_threshold),
         entry("input_video", input_video),
         entry("output_video", output_video),
+        entry("encoder",
+              std::string(encoder == VideoEncoder::kNvenc ? "nvenc" : "mp4v")),
     }};
 }
 

@@ -389,6 +389,21 @@ def test_a_model_that_does_not_load_leaves_the_old_output(tmp_path: Path) -> Non
     assert out.read_bytes() == b"an older video"
 
 
+def test_without_nvenc_the_program_stops_and_leaves_the_old_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_video(tmp_path / "in.mp4", Source())
+    (tmp_path / "out.mp4").write_bytes(b"an older video")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")  # no GPU for NVENC, here too
+    output = str(tmp_path / "out.mp4")
+
+    done = _cpp(tmp_path, _write_config(tmp_path, output, save_video_encoder="nvenc"))
+
+    assert done.returncode == 1, done.stderr.decode()
+    assert "out.mp4: NVENC cannot be opened: " in done.stderr.decode()
+    assert (tmp_path / "out.mp4").read_bytes() == b"an older video"
+
+
 @pytest.mark.parametrize(
     "arguments, code",
     [(["--infer_cfg={config}"], 0), (["--config", "{config}"], 2), (["--help"], 2)],

@@ -32,7 +32,15 @@ def test_the_whole_file_becomes_one_value(tmp_path: Path) -> None:
         detector=DetectorConfig("m.yaml", "m.engine", 0.5),
         input_video="in.mp4",
         output_video="out.mp4",
+        encoder="mp4v",  # the file does not name one
     )
+
+
+@pytest.mark.parametrize("encoder", ["mp4v", "nvenc"])
+def test_the_encoder_of_the_output_may_be_named(tmp_path: Path, encoder: str) -> None:
+    values = {**FILE, "save_video_encoder": encoder}
+
+    assert read_config(_write(tmp_path, values)).encoder == encoder
 
 
 def test_no_video_is_written_without_save_video(tmp_path: Path) -> None:
@@ -184,6 +192,9 @@ def test_a_key_that_the_detector_does_not_have_is_refused(tmp_path: Path) -> Non
         ("save_video", "no", "true or false"),
         ("save_video", 0, "true or false"),
         ("save_video_path", None, "a path"),
+        ("save_video_encoder", "h264", "mp4v or nvenc"),
+        ("save_video_encoder", None, "mp4v or nvenc"),
+        ("save_video_encoder", 1, "mp4v or nvenc"),
         ("input_video", "", "a path"),
         ("input_video", 5, "a path"),
     ],

@@ -568,6 +568,26 @@ def test_a_model_that_does_not_load_leaves_the_old_output(tmp_path: Path) -> Non
     assert (tmp_path / "out.mp4").read_bytes() == b"an older video"
 
 
+def test_nvenc_is_not_in_the_python_program(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+    (tmp_path / "out.mp4").write_bytes(b"an older video")
+
+    _stops_before_the_model(
+        tmp_path, "nvenc is only in the C\\+\\+ program", save_video_encoder="nvenc"
+    )
+
+    assert (tmp_path / "out.mp4").read_bytes() == b"an older video"
+
+
+def test_the_encoder_does_not_matter_without_an_output(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4")
+    config = _write_config(tmp_path, save=False, save_video_encoder="nvenc")
+
+    inference.run(read_config(config), lambda section: Detector())
+
+    assert not (tmp_path / "out.mp4").exists()
+
+
 def test_a_name_without_a_video_format_stops_the_program(tmp_path: Path) -> None:
     _make_video(tmp_path / "in.mp4")
     out = tmp_path / "notes.txt"

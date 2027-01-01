@@ -81,17 +81,24 @@ if(SORT_VIDEO)
   # and written are compared with those of cv2, so it is the version of its package.
   set(SORT_LIBRARIES "$ENV{SORT_LIBRARIES}" CACHE PATH "The folder that libraries.sh installs into")
   if(SORT_LIBRARIES)
-    list(PREPEND CMAKE_PREFIX_PATH ${SORT_LIBRARIES}/opencv ${SORT_LIBRARIES}/googletest)
+    list(PREPEND CMAKE_PREFIX_PATH ${SORT_LIBRARIES}/ffmpeg ${SORT_LIBRARIES}/opencv
+         ${SORT_LIBRARIES}/googletest)
   endif()
   find_package(OpenCV 5.1.0 EXACT REQUIRED COMPONENTS core imgproc videoio)
   find_package(Threads REQUIRED)
+  # FFmpeg itself, the one that OpenCV uses, for NVENC.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavformat libavutil
+                    libswscale)
 
   # Videos and the program around them; it needs no GPU either.
-  add_library(sort_video STATIC src/drawing.cpp src/frames.cpp src/program.cpp src/video.cpp)
+  add_library(sort_video STATIC src/drawing.cpp src/frames.cpp src/nvenc_video.cpp
+                                src/program.cpp src/video.cpp)
   target_include_directories(sort_video SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
-  target_link_libraries(sort_video PUBLIC sort_cpu ${OpenCV_LIBS} Threads::Threads)
+  target_link_libraries(sort_video PUBLIC sort_cpu ${OpenCV_LIBS} Threads::Threads
+                                          PkgConfig::FFMPEG)
 
-  foreach(tool draw fake_program)
+  foreach(tool draw fake_program video_info)
     add_executable(${tool} tools/${tool}.cpp)
     target_link_libraries(${tool} PRIVATE sort_video)
   endforeach()

@@ -7,6 +7,7 @@
 #include <format>
 #include <system_error>
 
+#include "nvenc_video.h"
 #include "yaml_value.h"
 
 namespace {
@@ -76,4 +77,12 @@ OutputVideo::OutputVideo(const std::string& path, const InputVideo& input)
             ".mp4?",
             path, input.fps()));
     }
+}
+
+std::unique_ptr<OutputFile> open_output(const std::string& path, VideoEncoder encoder,
+                                        const InputVideo& input) {
+    if (encoder == VideoEncoder::kNvenc) {
+        return std::make_unique<NvencVideo>(path, input);
+    }
+    return std::make_unique<OutputVideo>(path, input);
 }

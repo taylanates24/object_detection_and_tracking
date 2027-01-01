@@ -125,6 +125,24 @@ def test_video():
 }
 
 
+# A still later one: its tests of NVENC run two programs that need no CUDA.
+NVENC_FILES = VIDEO_FILES | {
+    "cpp/tools/video_info.cpp": "",
+    "tests/cpp/test_nvenc.py": """
+import os
+from pathlib import Path
+
+import pytest
+
+@pytest.mark.gpu
+def test_nvenc():
+    programs = Path(os.environ["SORT_CPP_GPU_TOOLS"])
+    assert (programs / "fake_program").is_file()
+    assert (programs / "video_info").is_file()
+""",
+}
+
+
 def _git(repository: Path, *arguments: str) -> str:
     identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
     done = subprocess.run(
@@ -435,3 +453,12 @@ def test_a_cpp_program_for_videos_needs_its_libraries(project: Project) -> None:
     folders = project.add_cpp(VIDEO_FILES)
 
     _refused(project.run(**folders), "set SORT_LIBRARIES to a folder")
+
+
+def test_the_programs_of_the_nvenc_tests_are_built_too(project: Project) -> None:
+    folders = project.add_cpp(NVENC_FILES)
+
+    run = project.run(**folders, SORT_LIBRARIES=folders["SORT_CUDA_DIR"])
+
+    assert run.code == 0, run.output
+    assert run.statuses[1][1].startswith("gpu: 4 passed, 0 failed, 0 skipped")

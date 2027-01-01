@@ -15,7 +15,7 @@ import numpy as np
 from config import Config, DetectorConfig, read_config
 from drawing import draw_tracks
 from tracking import Detections, Tracker, Tracks
-from video import Frame, check_output, open_output, open_video
+from video import Frame, check_encoder, check_output, open_output, open_video
 
 log = logging.getLogger(__name__)
 
@@ -191,6 +191,7 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     frames = 0
     with open_video(config.input_video) as video:
         check_output(config.output_video, config.input_video)
+        check_encoder(config.output_video, config.encoder)
         detector = load(config.detector)
         with open_output(config.output_video, video) as output:
             start = time.perf_counter()
