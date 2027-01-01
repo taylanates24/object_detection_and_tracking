@@ -2,11 +2,13 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <opencv2/videoio.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 
+#include "config.h"
 #include "frames.h"
 
 class VideoError : public std::runtime_error {
@@ -41,14 +43,26 @@ private:
 // input video, which must not be the output under any name.
 void check_output(const std::optional<std::string>& path, const std::string& source);
 
-// An mp4 file with the frame rate and size of the input. It is complete once this is
-// gone.
-class OutputVideo : public FrameSink {
+// The output video. It is complete after `close`, or else once it is gone.
+class OutputFile : public FrameSink {
+public:
+    // Writes what the encoder still holds and ends the file; stops with a VideoError
+    // if that fails. Nothing is written after it.
+    virtual void close() = 0;
+};
+
+// An mp4 file with the frame rate and size of the input, as video.py writes it.
+class OutputVideo : public OutputFile {
 public:
     OutputVideo(const std::string& path, const InputVideo& input);
 
     void write(const cv::Mat& frame) override { writer_.write(frame); }
+    void close() override { writer_.release(); }
 
 private:
     cv::VideoWriter writer_;
 };
+
+// Opens the output video for the encoder; stops with a VideoError if it cannot be.
+std::unique_ptr<OutputFile> open_output(const std::string& path, VideoEncoder encoder,
+                                        const InputVideo& input);

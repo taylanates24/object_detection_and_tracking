@@ -314,11 +314,13 @@ void run(const Config& config, const Load& load, const RunOptions& options) {
     const LoadedDetector loaded = load(config.detector);
     note(noted, Stage::kLoad, loading);
     loaded.detector->record_to(noted);
-    std::optional<OutputVideo> output;
-    if (config.output_video) output.emplace(*config.output_video, video);
-    const Done done = track_video(video, output ? &*output : nullptr, config.tracking,
-                                  loaded, {video.fps(), options, noted});
-    output.reset();  // the file is complete before anything is said about it
+    std::unique_ptr<OutputFile> output;
+    if (config.output_video) {
+        output = open_output(*config.output_video, config.encoder, video);
+    }
+    const Done done = track_video(video, output.get(), config.tracking, loaded,
+                                  {video.fps(), options, noted});
+    if (output) output->close();  // the file is complete before anything is said
     note(noted, Stage::kClose, done.closing);
     report(done);
     if (options.record) save(*stamps, *options.record, begun);

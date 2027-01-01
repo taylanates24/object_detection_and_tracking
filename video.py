@@ -114,6 +114,15 @@ def check_output(path: str | None, source: str) -> None:
         raise SystemExit(f"{path}: no right to write here.")
 
 
+def check_encoder(path: str | None, encoder: str) -> None:
+    """Stop if the output is asked for from an encoder that this program lacks."""
+    if path is not None and encoder != "mp4v":
+        raise SystemExit(
+            f"{path}: save_video_encoder: {encoder} is only in the C++ program; set "
+            "it to mp4v to run this one."
+        )
+
+
 @contextmanager
 def open_output(path: str | None, video: Video) -> Iterator[Output]:
     """Open an mp4 file with the frame rate and size of `video`.

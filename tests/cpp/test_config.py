@@ -54,6 +54,7 @@ def _python_config(path: str) -> dict[str, Any]:
         "score_thr": float(detector.score_thr),
         "input_video": config.input_video,
         "output_video": config.output_video,
+        "encoder": config.encoder,
     }
 
 
@@ -116,6 +117,7 @@ REST = {
     "input_video": ["a\\b\tc\n", "", 5, None, "é.mp4"],
     "save_video": [False, "no", 0, 1, None],
     "save_video_path": [None, "", 1.0, 'it\'s "it"'],
+    "save_video_encoder": ["mp4v", "nvenc", "NVENC", "h264", "", None, 1, True],
 }
 MODEL_VALUES = {
     "classes": [[], ["car", "car"], ["car", 3], ["car", ""], "car", None, ["a b"]],

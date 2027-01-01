@@ -28,6 +28,11 @@ bool not_empty(const Value& value) {
     return !std::get<std::string>(value.data).empty();
 }
 
+bool encoder_name(const Value& value) {
+    const auto& name = std::get<std::string>(value.data);
+    return name == "mp4v" || name == "nvenc";
+}
+
 constexpr std::array kTrackerRules{
     // every key may be left out
     Rule{"iou_threshold", kNumber, overlap, "a number above 0, at most 1"},
@@ -47,6 +52,7 @@ constexpr std::array kFileRules{
     Rule{"input_video", kText, not_empty, "a path"},
     Rule{"save_video", kBool, anything, "true or false"},
     Rule{"save_video_path", kText, not_empty, "a path"},
+    Rule{"save_video_encoder", kText, encoder_name, "mp4v or nvenc"},
 };
 constexpr std::size_t kSections = 2;
 
@@ -115,6 +121,14 @@ DetectorConfig read_detector(const Value& section, const std::string& path) {
             number_of(*find(values, "score_thr"))};
 }
 
+// The keys of the file, and those that may be left out with their defaults.
+Mapping with_defaults(Mapping values) {
+    if (find(values, "save_video_encoder") == nullptr) {
+        values.push_back({{std::string("save_video_encoder")}, {std::string("mp4v")}});
+    }
+    return values;
+}
+
 // Checks the keys of the file itself; the messages follow the order of the rules.
 void check_file(const Mapping& values, const std::string& path) {
     check_keys({values, "", path}, kFileRules);
@@ -129,7 +143,7 @@ void check_file(const Mapping& values, const std::string& path) {
 
 Config read_config(const std::string& path) {
     const Value file = read_yaml(path);
-    const Mapping& values = check_mapping(file, "the file", path);
+    const Mapping values = with_defaults(check_mapping(file, "the file", path));
     check_file(values, path);
     Config config{read_settings(*find(values, "tracker"), path),
                   read_detector(*find(values, "detector"), path),
@@ -137,6 +151,9 @@ Config read_config(const std::string& path) {
                   {}};
     if (get<bool>(values, "save_video")) {
         config.output_video = get<std::string>(values, "save_video_path");
+    }
+    if (get<std::string>(values, "save_video_encoder") == "nvenc") {
+        config.encoder = VideoEncoder::kNvenc;
     }
     return config;
 }

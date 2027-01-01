@@ -11,5 +11,6 @@ detector:
 input_video: 'tokyo_1.mp4'
 save_video: True
 save_video_path: 'out.mp4'
+save_video_encoder: mp4v  # or nvenc, H.264 on an NVIDIA GPU; C++ program only
 
 

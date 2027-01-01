@@ -179,6 +179,9 @@ check_cpp() {
     if git cat-file -e "$sha:cpp/src/main.cpp" 2>/dev/null; then
         cpp_targets+=(inference)
     fi
+    if git cat-file -e "$sha:cpp/tools/video_info.cpp" 2>/dev/null; then
+        cpp_targets+=(fake_program video_info) # of the tests of NVENC
+    fi
     for name in cmake ninja; do
         [ -n "$(command -v "$name")" ] || die "$name is not installed"
     done
