@@ -1,5 +1,7 @@
 """The life of a track in `tracking.Tracker`: birth, confirmation, loss and removal."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -248,6 +250,30 @@ def test_the_arrays_of_a_frame_must_match() -> None:
         tracker.update(wrong, DT)
 
     assert tracker.update(None, DT).age.tolist() == [DT]  # the frame did not count
+
+
+@pytest.mark.parametrize(
+    ("shape", "count"),
+    [((2, 2), 1), ((1, 1, 4), 1), ((4, 3), 3), ((4,), 1), ((0, 5), 0)],
+)
+def test_boxes_of_another_shape_are_refused(shape: tuple[int, ...], count: int) -> None:
+    tracker = Tracker()
+    _seen_twice(tracker)
+    wrong = Detections(np.ones(shape), np.full(count, 0.9), np.zeros(count, int))
+
+    with pytest.raises(ValueError, match=re.escape(f"(n, 4), got {shape}")):
+        tracker.update(wrong, DT)
+
+    assert tracker.update(None, DT).age.tolist() == [DT]  # the frame did not count
+
+
+@pytest.mark.parametrize("boxes", [[], np.zeros((0, 4))], ids=["(0,)", "(0, 4)"])
+def test_a_frame_without_boxes_loses_the_tracks(boxes: list | np.ndarray) -> None:
+    tracker = Tracker()
+    _seen_twice(tracker)
+    empty = Detections(boxes, np.zeros(0), np.zeros(0, dtype=int))
+
+    assert tracker.update(empty, DT).lost.tolist() == [True]
 
 
 def test_changing_the_result_does_not_change_the_tracker() -> None:

@@ -89,6 +89,19 @@ class _Table(NamedTuple):
         return States(self.mean, self.covariance)
 
 
+def _as_boxes(boxes: np.ndarray) -> np.ndarray:
+    """Return the boxes as an (n, 4) array; `[]` stands for no box.
+
+    Any other shape is refused: reshaping it would make up boxes.
+    """
+    array = np.asarray(boxes, dtype=float)
+    if array.shape == (0,):
+        return array.reshape(0, 4)
+    if array.ndim != 2 or array.shape[1] != 4:
+        raise ValueError(f"boxes must have shape (n, 4), got {array.shape}")
+    return array
+
+
 def _new_tracks(found: Detections, first_id: int, noise: MotionNoise) -> _Table:
     count = len(found.boxes)
     return _Table(
@@ -175,7 +188,7 @@ class Tracker:
 
         A score that is not finite would stay in the label vote of its track for good.
         """
-        boxes = np.asarray(detections.boxes, dtype=float).reshape(-1, 4)
+        boxes = _as_boxes(detections.boxes)
         scores = np.asarray(detections.scores, dtype=float)
         labels = np.asarray(detections.labels, dtype=int)
         counts = len(boxes), len(scores), len(labels)
