@@ -33,10 +33,11 @@ def _check_interface(network: Any, path: str) -> None:
             f"{' and '.join(OUTPUTS)}."
         )
     shape = tuple(inputs[0].shape)
-    if shape[0] != 1 or any(side < 1 for side in shape):
+    if any(side < 1 for side in shape):
         raise SystemExit(
-            f"{path}: {INPUT} has the shape {shape}. It must be fixed, for one image: "
-            "export the model with a batch of 1 and a fixed size."
+            f"{path}: {INPUT} has the shape {shape}. It must be fixed: export the "
+            "model with a fixed size and a batch of 1; `export.set_batch` gives it "
+            "another fixed batch."
         )
 
 
