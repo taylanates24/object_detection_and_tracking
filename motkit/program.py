@@ -207,6 +207,13 @@ def run(config: Config, load: Callable[[DetectorConfig], Detector]) -> None:
     report(frames, video.frame_count, seconds, tracker.dropped_detections)
 
 
+def start(config: str) -> None:
+    """Run the program on a config file, with its messages on the terminal."""
+    logging.basicConfig(format="%(levelname)s: %(message)s")
+    log.setLevel(logging.INFO)  # not the root: the packages of a model log there
+    run(read_config(config), load_detector)
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     """Run the program with the arguments of the command line."""
     parser = argparse.ArgumentParser(
@@ -215,7 +222,4 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument(
         "--infer_cfg", default="inference.yaml", help="inference config file"
     )
-    options = parser.parse_args(arguments)
-    logging.basicConfig(format="%(levelname)s: %(message)s")
-    log.setLevel(logging.INFO)  # not the root: the packages of a model log there
-    run(read_config(options.infer_cfg), load_detector)
+    start(parser.parse_args(arguments).infer_cfg)

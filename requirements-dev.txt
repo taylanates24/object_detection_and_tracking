@@ -4,3 +4,5 @@ coverage==7.18.0
 ruff==0.17.8
 mypy==2.5.0
 pre-commit==4.7.0
+# builds the wheel
+setuptools==84.2.1

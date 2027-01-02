@@ -1,3 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "motkit"
+description = "Multi-object tracking: a tracker for the boxes of any detector"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+# What the tracker needs. requirements.txt has the versions that CI tests.
+dependencies = ["numpy>=2.0", "scipy>=1.14"]
+
+[project.optional-dependencies]
+# the program, which reads, draws and writes videos
+program = ["opencv-python-headless>=5.1", "pillow>=13.0", "PyYAML>=6.0"]
+# to build and run TensorRT engines on an NVIDIA GPU; as in requirements-tensorrt.txt
+tensorrt = [
+    "tensorrt-cu13==11.5.0.63",
+    "cuda-python==13.5.1",
+    "nvidia-cuda-nvrtc==13.5.79",
+]
+
+[project.scripts]
+motkit = "motkit.cli:main"
+
+[project.urls]
+Source = "https://github.com/taylanates24/object_detection_and_tracking"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "motkit.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["motkit", "motkit.*"]
+
+# A wheel is built without an error if a file is missing here, so CI compares the wheel
+# with the files of the repository (scripts/check_wheel.py).
+[tool.setuptools.package-data]
+motkit = ["py.typed"]
+"motkit.detection" = ["resize.cu"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py312"
@@ -62,6 +108,8 @@ files = [
   "evaluation/detect_videos.py",
     "scripts/bench_detector.py",
     "scripts/bench_program.py",
+    "scripts/check_install.py",
+    "scripts/check_wheel.py",
     "scripts/usage.py",
 ]
 python_version = "3.12"

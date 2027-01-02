@@ -38,6 +38,22 @@ python -m evaluation.runner
 
 The last command runs the tracker on the synthetic scenes and prints HOTA, IDF1 and MOTA for each of them, their mean and their total.
 
+### Install the package
+
+The tracker and the program are the package `motkit`. It is not on PyPI yet, so install it from a checkout:
+
+```bash
+pip install .                       # the tracker; needs NumPy and SciPy
+pip install ".[program]"            # and the program, with your own detector
+pip install ".[program,tensorrt]"   # and the detector of this project, for an NVIDIA GPU
+motkit run --infer_cfg inference.yaml
+```
+
+`motkit run` is `python inference.py`. The definition files in `models/` are not part of the package, and neither is a trained model. `requirements.txt` has the exact versions that CI tests; only with them is the output video promised to be the one of the C++ version, byte by byte.
+
+- To work on this code, do not install the package, above all not with `pip install -e` into an environment that several checkouts share: a command run in one of them, such as `python -m scripts.bench_program`, should use its own files.
+- The `program` extra brings `opencv-python-headless`. Next to `opencv-python` it writes the same module, so keep only one of them.
+
 ## Use it
 
 ### The tracker on its own
@@ -353,6 +369,7 @@ motkit/                the package
   config.py, video.py, drawing.py    its config file, its video files and its drawing
   video_threads.py     the threads that decode and encode
   config_checks.py     the checks of the keys and values of a YAML file
+  cli.py               the command `motkit`
 inference.py           runs the program
 export/                the YOLOX network, its export to ONNX, the D-FINE graph change, the FP16 copy and the engine build
 models/                what each model takes and gives
@@ -360,7 +377,7 @@ cpp/                   the C++ version of the program
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.yaml         settings of the tracker, the detector and the video
-scripts/               speed measurement of the tracker part, of the engines and of the program
+scripts/               speed measurement of the tracker part, of the engines and of the program; the checks of the wheel
 docs/                  the measured state of the first version
 ```
 

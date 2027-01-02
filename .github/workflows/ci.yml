@@ -51,6 +51,35 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: coverage report
 
+      # The wheel is installed outside the checkout, so its own files are tested.
+      - name: The wheel has every file of the package
+        id: wheel
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          python -m pip wheel . --no-deps --no-build-isolation --wheel-dir "$RUNNER_TEMP/wheel"
+          python -m scripts.check_wheel "$RUNNER_TEMP"/wheel/*.whl
+
+      - name: The tracker of the wheel, with nothing else installed
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv bare
+          bare/bin/python -m pip install wheel/*.whl -c "$GITHUB_WORKSPACE/constraints.txt"
+          bare/bin/python -I "$GITHUB_WORKSPACE/scripts/check_install.py"
+
+      - name: The golden tests on the wheel, with the oldest NumPy and SciPy it allows
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv oldest
+          oldest/bin/python -m pip install "$(echo wheel/*.whl)[program]" \
+            "$(grep '^pytest==' "$GITHUB_WORKSPACE/requirements-dev.txt")" \
+            numpy==2.0.0 scipy==1.14.0
+          mkdir only-tests && cp -r "$GITHUB_WORKSPACE/tests" only-tests/
+          cd only-tests
+          ../oldest/bin/python -m pytest tests/golden/test_golden.py tests/regression -q
+          ../oldest/bin/python -c "import motkit, sys; assert motkit.__file__.startswith(sys.prefix)"
+
       - name: Golden files and accuracy baseline change only in fix, feat and test pull requests
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
