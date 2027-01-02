@@ -29,11 +29,15 @@ import inference  # noqa: E402
 from config import read_config  # noqa: E402
 from detection.cuda_detector import CudaDetector  # noqa: E402
 from detection.model import ModelSpec, read_model  # noqa: E402
-from detection.preprocess import preprocess  # noqa: E402
+from detection.postprocess import Selection, postprocess  # noqa: E402
+from detection.preprocess import Scale, preprocess  # noqa: E402
 from detection.trt_engine import TrtEngine  # noqa: E402
-from export import build_engine  # noqa: E402
+from export import build_engine, set_batch  # noqa: E402
 from tests.cpp.tools import gpu_tool  # noqa: E402
 from tests.golden.model import harness  # noqa: E402
+from tests.golden.model.compare import Boxes, same_objects  # noqa: E402
+from tests.golden.model.records import PICTURES_CSV, read_record  # noqa: E402
+from tests.golden.model.test_model_golden_trt import LEAST  # noqa: E402
 from tests.resize_cases import SIZES, noise  # noqa: E402
 from tests.test_trt_engine import _a_gpu  # noqa: E402, F401
 
@@ -56,15 +60,15 @@ class Given(NamedTuple):
     scores: np.ndarray
 
 
-def _small_engine(folder: Path, model: ModelSpec) -> Files:
+def _small_engine(folder: Path, model: ModelSpec, batch: int = 1) -> Files:
     """Build an engine whose boxes are its input and whose scores are the input + 1."""
     values = 3 * model.height * model.width
     rows = {"boxes": 4, "scores": len(model.classes)}
     constants = {"one": np.array(1, np.float32)} | {
-        f"shape of {name}": np.array([1, -1, side], np.int64)
+        f"shape of {name}": np.array([batch, -1, side], np.int64)
         for name, side in rows.items()
     }
-    shape = [1, 3, model.height, model.width]
+    shape = [batch, 3, model.height, model.width]
     graph = helper.make_graph(
         [
             helper.make_node("Reshape", ["images", "shape of boxes"], ["boxes"]),
@@ -75,7 +79,7 @@ def _small_engine(folder: Path, model: ModelSpec) -> Files:
         [helper.make_tensor_value_info("images", TensorProto.FLOAT, shape)],
         [
             helper.make_tensor_value_info(
-                name, TensorProto.FLOAT, [1, values // side, side]
+                name, TensorProto.FLOAT, [batch, values // side, side]
             )
             for name, side in rows.items()
         ],
@@ -112,9 +116,10 @@ def _run(
     assert done.returncode == 0, done.stderr.decode()
     engine = TrtEngine(files.engine)
     boxes, scores = engine(np.zeros(engine.input_shape, np.float32))
-    shapes = [boxes.shape, scores.shape]
+    # of one picture, which the program writes for each one of a batch
+    shapes = [(1, *boxes.shape[1:]), (1, *scores.shape[1:])]
     if not ahead:
-        shapes.insert(0, engine.input_shape)
+        shapes.insert(0, (1, *engine.input_shape[1:]))
     counts = [int(np.prod(shape)) for shape in shapes]
     table = np.frombuffer(done.stdout, np.float32).reshape(len(pictures), -1)
     assert table.shape[1] == 1 + sum(counts)
@@ -201,6 +206,121 @@ def test_the_trained_model_gives_what_it_gives_in_python(
     given = _run(trained, pictures, one_piece, ahead)
 
     _check(trained, pictures, given, one_piece)
+
+
+def _flags(pictures: list[np.ndarray], batch: int, one_piece: bool) -> list[bool]:
+    """Whether each picture is in a run from a graph: the second run of a size on."""
+    flags: list[bool] = []
+    before, at = None, 0
+    while at < len(pictures):
+        size = pictures[at].shape
+        count = 1
+        while count < batch and at + count < len(pictures):
+            if pictures[at + count].shape != size:
+                break
+            count += 1
+        flags += [one_piece and size == before] * count
+        before, at = size, at + count
+    return flags
+
+
+@pytest.fixture(scope="module", params=[2, 4])
+def small_batch(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Files, int]:
+    folder = tmp_path_factory.mktemp("small_batch")
+    return _small_engine(folder, OTHER, request.param), request.param
+
+
+@pytest.mark.parametrize("one_piece", [True, False])
+@pytest.mark.parametrize("ahead", [True, False])
+def test_every_picture_of_a_batch_comes_out_as_alone(
+    small: Files, small_batch: tuple[Files, int], one_piece: bool, ahead: bool
+) -> None:
+    """Runs that are full and that are not, of sizes that change."""
+    files, batch = small_batch
+    sizes = [(90, 160)] * (2 * batch + 1) + [(160, 90)] * batch + [(90, 160)] * 3
+    pictures = [noise(*size, seed=seed) for seed, size in enumerate(sizes)]
+    model = read_model(small.model)
+    alone = CudaDetector(model, TrtEngine(small.engine), 0.4, graph=False)
+
+    given = _run(files, pictures, one_piece, ahead)
+
+    for number, (picture, one) in enumerate(zip(pictures, given, strict=True)):
+        boxes, scores, _ = alone._run_model(picture)
+        np.testing.assert_array_equal(one.boxes, boxes, err_msg=f"picture {number}")
+        np.testing.assert_array_equal(one.scores, scores, err_msg=f"picture {number}")
+        if one.images is not None:
+            np.testing.assert_array_equal(one.images, preprocess(picture, model)[0])
+    assert [one.in_one_piece for one in given] == _flags(pictures, batch, one_piece)
+
+
+BATCH = 4  # of the engines of the trained model
+
+
+@pytest.fixture(scope="module", params=list(LEAST))
+def trained_batch(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Files, float]:
+    """An engine of the trained model for `BATCH` pictures, and what it must find."""
+    path = os.environ.get(request.param)
+    if not path:
+        pytest.skip(f"set {request.param} to run this test")
+    folder = tmp_path_factory.mktemp("trained_batch")
+    changed = str(folder / "batch.onnx")
+    set_batch.main(["--input", path, "--output", changed, "--batch", str(BATCH)])
+    engine = str(folder / "model.engine")
+    build_engine.build_engine(changed, engine)
+    return Files(str(harness.MODEL_FILE), engine), LEAST[request.param]
+
+
+def _found(picture: np.ndarray, one: Given) -> Boxes:
+    """The detections in a picture, from what the model gave for it."""
+    height, width = picture.shape[:2]
+    scale = Scale(DFINE.width / width, DFINE.height / height)
+    found = postprocess(
+        one.boxes[0], one.scores[0], scale, Selection(0.4, DFINE.nms_iou)
+    )
+    ids = np.zeros(len(found.labels), dtype=int)
+    return Boxes(ids, found.labels, found.scores, found.boxes)
+
+
+def test_every_place_of_a_batch_finds_the_objects_of_the_pictures(
+    trained_batch: tuple[Files, float],
+) -> None:
+    files, least = trained_batch
+    names = harness.picture_names()
+    pictures = [harness.read_picture(name) for name in names for _ in range(BATCH)]
+
+    given = _run(files, pictures, ahead=True)
+
+    for place in range(BATCH):
+        found = {
+            name: _found(pictures[at], given[at])
+            for at, name in zip(range(place, len(pictures), BATCH), names, strict=True)
+        }
+        matched, total = same_objects(read_record(PICTURES_CSV), found)
+        print(f"place {place}: {matched} of {total} detections matched")
+        assert total
+        assert matched >= least * total
+
+
+def test_a_place_of_a_batch_does_not_depend_on_the_other_pictures(
+    trained_batch: tuple[Files, float],
+) -> None:
+    """Places differ from each other in their last digits; one place does not."""
+    files, _ = trained_batch
+    frames = list(harness.frames())
+    first = frames[0:4]
+    others_after = [*frames[0:2], *frames[10:12]]  # the places 0 and 1 again
+    others_before = [*frames[20:22], *frames[2:4]]  # the places 2 and 3 again
+    alone = [frames[0]]  # a run that is not full: the other places keep old pictures
+
+    given = _run(files, [*first, *others_after, *others_before, *alone], ahead=True)
+
+    for at, same_as in [(4, 0), (5, 1), (10, 2), (11, 3), (12, 0)]:
+        np.testing.assert_array_equal(given[at].boxes, given[same_as].boxes)
+        np.testing.assert_array_equal(given[at].scores, given[same_as].scores)
 
 
 def _refused(files: Files) -> str:

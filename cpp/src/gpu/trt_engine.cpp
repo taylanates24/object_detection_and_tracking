@@ -73,9 +73,13 @@ std::size_t count_of(const std::vector<std::int64_t>& shape) {
     return count;
 }
 
-std::vector<float> copy_of(const PinnedArray<float>& array) {
+// The values of one picture of a batch.
+std::vector<float> part_of(const PinnedArray<float>& array, std::size_t picture,
+                           std::size_t batch) {
     const auto values = array.values();
-    return {values.begin(), values.end()};
+    const std::size_t each = values.size() / batch;
+    const auto part = values.subspan(picture * each, each);
+    return {part.begin(), part.end()};
 }
 
 }  // namespace
@@ -110,7 +114,14 @@ TrtEngine::TrtEngine(const std::string& path)
       boxes_(connect("boxes")),
       scores_(connect("scores")),
       boxes_on_host_(count_of(boxes_.shape)),
-      scores_on_host_(count_of(scores_.shape)) {}
+      scores_on_host_(count_of(scores_.shape)) {
+    if (boxes_.shape.front() != images_.shape.front() ||
+        scores_.shape.front() != images_.shape.front()) {
+        throw ConfigError(path +
+                          ": images, boxes and scores of the engine must hold the "
+                          "same number of pictures.");
+    }
+}
 
 // The memory is freed after this, so nothing may still be running.
 TrtEngine::~TrtEngine() { static_cast<void>(cudaStreamSynchronize(stream_.get())); }
@@ -133,6 +144,11 @@ void TrtEngine::copy_out() const {
 
 void TrtEngine::wait() const { check_cuda(cudaStreamSynchronize(stream_.get())); }
 
-RawOutputs TrtEngine::fetch() const {
-    return {copy_of(boxes_on_host_), copy_of(scores_on_host_)};
+std::vector<RawOutputs> TrtEngine::fetch(std::size_t pictures) const {
+    std::vector<RawOutputs> outputs;
+    for (std::size_t picture = 0; picture < pictures; ++picture) {
+        outputs.push_back({part_of(boxes_on_host_, picture, batch()),
+                           part_of(scores_on_host_, picture, batch())});
+    }
+    return outputs;
 }

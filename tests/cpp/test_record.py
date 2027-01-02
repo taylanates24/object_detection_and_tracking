@@ -70,6 +70,7 @@ def test_the_stages_are_those_of_the_python_program(tmp_path: Path) -> None:
     assert all(start <= end for spans in stamps.values() for start, end in spans)
     # the first picture of a size is not run in one piece
     assert record["graphed"] == [False] + [True] * (FRAMES - 1)
+    assert record["batches"] == [1] * FRAMES
 
 
 def test_the_tracks_are_counted_as_in_python(

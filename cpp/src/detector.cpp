@@ -3,6 +3,7 @@
 #include <exception>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 std::vector<Detection> Started::detect() const {
@@ -28,12 +29,28 @@ Detector::~Detector() {
     }
 }
 
-Started Detector::start(const Picture& picture) {
-    check_picture(picture);
+void Detector::check(std::span<const Picture> pictures) const {
+    if (pictures.empty() || pictures.size() > batch()) {
+        throw std::invalid_argument("a run takes 1 to " + std::to_string(batch()) +
+                                    " pictures, not " +
+                                    std::to_string(pictures.size()));
+    }
+    const Size first = pictures.front().size;
+    for (const Picture& picture : pictures) {
+        check_picture(picture);
+        if (picture.size.height != first.height || picture.size.width != first.width) {
+            throw std::invalid_argument("the pictures of a run must have one size");
+        }
+    }
+}
+
+std::vector<Started> Detector::start(std::span<const Picture> pictures) {
+    check(pictures);
     wait();  // the work below uses the same memory
-    prepare_for(picture.size);
+    const Size size = pictures.front().size;
+    prepare_for(size);
     auto at = Stamps::Clock::now();
-    work_->stage(picture);
+    work_->stage(pictures);
     note(stamps_, Stage::kPreprocess, at);
     at = Stamps::Clock::now();
     if (captured_) {
@@ -42,16 +59,22 @@ Started Detector::start(const Picture& picture) {
         work_->queue();
     }
     note(stamps_, Stage::kSubmit, at);
-    if (stamps_ != nullptr) stamps_->graphed(captured_);
-    size_ = picture.size;
+    const std::size_t count = pictures.size();
+    if (stamps_ != nullptr) stamps_->ran(count, captured_);
+    size_ = size;
     running_ = true;
     // deferred: it runs once, in the first `get`, which keeps the outputs or the error
-    last_ = std::async(std::launch::deferred, [this] { return take(); }).share();
+    last_ = std::async(std::launch::deferred, [this, count] {
+                return take(count);
+            }).share();
     const Size input = work_->input_size();
-    return {*this,
-            last_,
-            {static_cast<double>(input.width) / picture.size.width,
-             static_cast<double>(input.height) / picture.size.height}};
+    const Scale scale{static_cast<double>(input.width) / size.width,
+                      static_cast<double>(input.height) / size.height};
+    std::vector<Started> started;
+    for (std::size_t place = 0; place < count; ++place) {
+        started.push_back(Started(*this, last_, place, scale));
+    }
+    return started;
 }
 
 void Detector::wait() {
@@ -85,11 +108,11 @@ void Detector::capture() {
     }
 }
 
-RawOutputs Detector::take() {
-    running_ = false;  // also after an error: the next picture can still be run
+std::vector<RawOutputs> Detector::take(std::size_t pictures) {
+    running_ = false;  // also after an error: the next pictures can still be run
     const auto start = Stamps::Clock::now();
     work_->wait();
-    RawOutputs outputs = work_->fetch();
+    std::vector<RawOutputs> outputs = work_->fetch(pictures);
     note(stamps_, Stage::kWait, start);
     return outputs;
 }
