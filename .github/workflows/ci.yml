@@ -67,14 +67,14 @@ jobs:
           bare/bin/python -m pip install wheel/*.whl -c "$GITHUB_WORKSPACE/constraints.txt"
           bare/bin/python -I "$GITHUB_WORKSPACE/scripts/check_install.py"
 
-      - name: The golden tests on the wheel, with the oldest NumPy and SciPy it allows
+      - name: The golden tests on the wheel, with the oldest NumPy it allows
         if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
         working-directory: ${{ runner.temp }}
         run: |
           python -m venv oldest
           oldest/bin/python -m pip install "$(echo wheel/*.whl)[program]" \
             "$(grep '^pytest==' "$GITHUB_WORKSPACE/requirements-dev.txt")" \
-            numpy==2.0.0 scipy==1.14.0
+            numpy==2.0.0
           mkdir only-tests && cp -r "$GITHUB_WORKSPACE/tests" only-tests/
           cd only-tests
           ../oldest/bin/python -m pytest tests/golden/test_golden.py tests/regression -q

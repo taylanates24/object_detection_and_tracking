@@ -3,7 +3,7 @@
 [![CI](https://github.com/taylanates24/object_detection_and_tracking/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/taylanates24/object_detection_and_tracking/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftaylanates24%2Fobject_detection_and_tracking%2Fmain%2Fpyproject.toml&query=%24.tool.coverage.report.fail_under&label=coverage&prefix=%E2%89%A5%20&suffix=%25&color=brightgreen)](pyproject.toml)
 
-Follows the objects of a video from frame to frame and gives each one an id. The tracker takes the boxes of any detector, predicts every track with a constant velocity Kalman filter and matches by overlap (IoU) with the Hungarian algorithm. It is written for this project from the papers, needs only NumPy and SciPy, and runs on the CPU.
+Follows the objects of a video from frame to frame and gives each one an id. The tracker takes the boxes of any detector, predicts every track with a constant velocity Kalman filter and matches by overlap (IoU) with the Hungarian algorithm. It is written for this project from the papers, needs only NumPy, and runs on the CPU.
 
 Fixing the bugs of the first version (2023) took the total HOTA on 13 synthetic scenes from 64.1 to 88.9, and the new design to 90.1. The scenes catch regressions; they do not measure accuracy on real video.
 
@@ -43,7 +43,7 @@ The last command runs the tracker on the synthetic scenes and prints HOTA, IDF1 
 The tracker and the program are the package `motkit`. It is not on PyPI yet, so install it from a checkout:
 
 ```bash
-pip install .                       # the tracker; needs NumPy and SciPy
+pip install .                       # the tracker; needs only NumPy
 pip install ".[program]"            # and the program, with your own detector
 pip install ".[program,tensorrt]"   # and the detector of this project, for an NVIDIA GPU
 motkit run --infer_cfg inference.yaml

@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NOT_NEEDED = ("cv2", "PIL", "yaml", "tensorrt", "torch")  # by the tracker
+NOT_NEEDED = ("cv2", "PIL", "scipy", "yaml", "tensorrt", "torch")  # by the tracker
 
 
 def check_the_tracker() -> None:

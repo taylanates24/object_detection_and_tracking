@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dynamic = ["version"]
 # What the tracker needs. requirements.txt has the versions that CI tests.
-dependencies = ["numpy>=2.0", "scipy>=1.14"]
+dependencies = ["numpy>=2.0"]
 
 [project.optional-dependencies]
 # the program, which reads, draws and writes videos
