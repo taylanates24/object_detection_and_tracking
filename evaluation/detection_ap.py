@@ -8,10 +8,15 @@ computes the average precision. `--onnx` runs the exported model with ONNX Runti
 the CPU; `--engine` runs a TensorRT engine of it on the GPU instead. A box is a
 detection of its best class, as in the program; --several-classes makes it one of
 every class above the threshold, at most as many detections as the model has boxes.
+
+An average over classes is printed with the number of classes in it: a class without a
+label is not one of them. --without gives the average without some classes too, such as
+one with so few labels that its AP is mostly chance.
 """
 
 import argparse
 import logging
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -105,6 +110,43 @@ def average_precision(
     return scores
 
 
+def _count(names: Sequence[str]) -> str:
+    return f"({len(names)} {'class' if len(names) == 1 else 'classes'})"
+
+
+def report(
+    scores: dict[str, float], names: Sequence[str], without: Sequence[str]
+) -> list[str]:
+    """Return the lines to print for what `average_precision` gave.
+
+    The averages say how many classes are in them. With `without`, the AP over the
+    other classes follows.
+    """
+    labelled = [name for name in names if not math.isnan(scores[name])]
+    lines = [
+        f"{name:>16}: {100 * value:.2f}"
+        + ("" if name in names else f" {_count(labelled)}")
+        for name, value in scores.items()
+    ]
+    if without:
+        kept = [name for name in labelled if name not in without]
+        mean = (
+            math.fsum(scores[name] for name in kept) / len(kept) if kept else math.nan
+        )
+        title = f"AP without {', '.join(without)}"
+        lines.append(f"{title:>16}: {100 * mean:.2f} {_count(kept)}")
+    return lines
+
+
+def check_without(without: Sequence[str], names: Sequence[str]) -> None:
+    """Stop if a class to leave out is not one of the model."""
+    unknown = [name for name in without if name not in names]
+    if unknown:
+        raise SystemExit(
+            f"The model has no class {', '.join(unknown)}. It has {', '.join(names)}."
+        )
+
+
 def load_engine(onnx: str | None, engine: str | None) -> Engine:
     """Return what runs the model: ONNX Runtime for `onnx`, else TensorRT."""
     # imported here, so that each way needs only its own packages
@@ -136,6 +178,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
         help="a box may be a detection of more than one class",
     )
     parser.add_argument(
+        "--without",
+        action="append",
+        default=[],
+        metavar="CLASS",
+        help="give the AP without this class too; may be repeated",
+    )
+    parser.add_argument(
         "--official-val", action="store_true", help="allow the validation split"
     )
     options = parser.parse_args(arguments)
@@ -145,12 +194,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
     labels = COCO(str(options.labels))
     check_labels(options.labels, labels, options.official_val)
     model = read_model(options.model)
+    check_without(options.without, model.classes)
     ids = category_ids(labels, model.classes)
     engine = load_engine(options.onnx, options.engine)
     detector = ModelDetector(model, engine, options.score_thr, options.several_classes)
     results = find_objects(detector, labels, options.images, ids)
-    for name, value in average_precision(labels, results, ids, model.classes).items():
-        print(f"{name:>16}: {100 * value:.2f}")
+    scores = average_precision(labels, results, ids, model.classes)
+    print("\n".join(report(scores, model.classes, options.without)))
 
 
 if __name__ == "__main__":

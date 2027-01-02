@@ -79,6 +79,51 @@ def test_a_missed_car_halves_the_precision_of_cars_only(tmp_path: Path) -> None:
     assert scores["AP50"] == pytest.approx((1 + 51 / 101) / 2)
 
 
+def _averages(scores: dict[str, float], *without: str) -> list[str]:
+    """The lines of `report` that are not of one class."""
+    lines = detection_ap.report(scores, NAMES, without)
+    return [line.strip() for line in lines if "class" in line]
+
+
+def test_the_ap_without_a_class_is_the_one_of_the_others(tmp_path: Path) -> None:
+    scores = _scores(tmp_path, {1: TRUTH[1]})
+    labels = COCO(str(tmp_path / "holdout.json"))
+    cars = detection_ap.average_precision(
+        labels, _results({1: TRUTH[1]}), [CAR], ["car"]
+    )
+
+    assert _averages(scores, "bus") == [
+        "AP: 75.25 (2 classes)",
+        "AP50: 75.25 (2 classes)",
+        f"AP without bus: {100 * cars['AP']:.2f} (1 class)",
+    ]
+    assert _averages(scores) == _averages(scores, "bus")[:2]
+
+
+def test_a_class_without_a_label_is_not_counted(tmp_path: Path) -> None:
+    path = _labels(tmp_path)
+    content = json.loads(path.read_text())
+    content["annotations"] = [
+        one for one in content["annotations"] if one["category_id"] == CAR
+    ]
+    path.write_text(json.dumps(content))
+    labels = COCO(str(path))
+    scores = detection_ap.average_precision(labels, _results(TRUTH), [BUS, CAR], NAMES)
+
+    assert _averages(scores, "bus") == [
+        "AP: 100.00 (1 class)",
+        "AP50: 100.00 (1 class)",
+        "AP without bus: 100.00 (1 class)",
+    ]
+    assert _averages(scores, "bus", "car")[2] == "AP without bus, car: nan (0 classes)"
+
+
+def test_a_class_to_leave_out_that_the_model_lacks_stops() -> None:
+    detection_ap.check_without(["bus"], NAMES)
+    with pytest.raises(SystemExit, match="no class train. It has bus, car"):
+        detection_ap.check_without(["bus", "train"], NAMES)
+
+
 def test_a_model_class_that_the_labels_lack_stops(tmp_path: Path) -> None:
     labels = COCO(str(_labels(tmp_path)))
 
@@ -143,12 +188,14 @@ def test_the_command_runs_the_model_on_the_images(
 
     detection_ap.main(
         ["--model", str(definition), "--onnx", str(tmp_path / "m.onnx")]
-        + ["--labels", str(labels), "--images", str(tmp_path)]
+        + ["--labels", str(labels), "--images", str(tmp_path), "--without", "bus"]
     )
 
     printed = capsys.readouterr().out
     assert "bus: 0.0" in printed
     assert "car: 50.5" in printed  # the car of image 1, not the one of image 2
+    assert " AP: 25.25 (2 classes)" in printed
+    assert "AP without bus: 50.50 (1 class)" in printed
 
 
 def test_an_engine_file_is_run_with_tensorrt(monkeypatch: pytest.MonkeyPatch) -> None:
