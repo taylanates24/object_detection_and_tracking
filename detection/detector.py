@@ -23,6 +23,13 @@ class Engine(Protocol):
         """
 
 
+def batch_hint(shape: tuple[int, ...]) -> str:
+    """Return what to add to the refusal of an engine whose input is of this shape."""
+    if not shape or shape[0] == 1:
+        return ""
+    return " An engine of a batch of images runs in the C++ version only."
+
+
 class ModelDetector:
     """Finds the objects in an image; a `Detector` of the program."""
 

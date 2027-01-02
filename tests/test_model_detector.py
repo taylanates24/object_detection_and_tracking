@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from detection.detector import ModelDetector
+from detection.detector import ModelDetector, batch_hint
 from detection.model import ModelSpec
 from inference import Detector, process_frame
 from tracking import Tracker
@@ -90,3 +90,12 @@ def test_a_model_of_another_number_of_classes_is_refused() -> None:
 
     with pytest.raises(ValueError, match="2 scores for a box"):
         detector.detect(np.zeros((32, 64, 3), dtype=np.uint8))
+
+
+@pytest.mark.parametrize("shape", [(), (1, 3, 8, 8)])
+def test_an_engine_of_one_image_needs_no_word_on_batches(shape: tuple) -> None:
+    assert batch_hint(shape) == ""
+
+
+def test_an_engine_of_a_batch_is_said_to_be_for_the_cpp_version() -> None:
+    assert "C++ version only" in batch_hint((4, 3, 8, 8))

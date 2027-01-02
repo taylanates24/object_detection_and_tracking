@@ -8,9 +8,10 @@
 
 inline constexpr int kResizeThreads = 256;  // of a block
 
-// The blocks that have a thread for every pixel of the input.
-constexpr int resize_blocks(const Size& new_size) {
-    return (new_size.height * new_size.width + kResizeThreads - 1) / kResizeThreads;
+// The blocks that have a thread for every pixel of the input of `count` pictures.
+constexpr int resize_blocks(const Size& new_size, int count) {
+    return (count * new_size.height * new_size.width + kResizeThreads - 1) /
+           kResizeThreads;
 }
 
 // The `Weights` of one side, where the kernel can read them.
@@ -21,7 +22,8 @@ struct ResizeSide {
 };
 
 struct ResizeJob {
-    const unsigned char* picture;
+    const unsigned char* pictures;  // one after the other
+    int count;
     Size old_size;
     ResizeSide x;
     ResizeSide y;
@@ -32,8 +34,11 @@ struct ResizeJob {
 };
 
 inline auto resize_arguments(const ResizeJob& job) {
-    const auto& [picture, old_size, x, y, new_size, reverse, values, planes] = job;
-    return std::tuple{picture,
+    const auto& [pictures, count, old_size, x, y, new_size, reverse, values, planes] =
+        job;
+    return std::tuple{pictures,
+                      count,
+                      old_size.height,
                       old_size.width,
                       x.bounds,
                       x.weights,

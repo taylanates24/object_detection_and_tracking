@@ -26,19 +26,24 @@ def test_the_weights_are_those_of_python(size: int, new_size: int) -> None:
     np.testing.assert_array_equal(table[1:][2 * new_size :], expected.weights.ravel())
 
 
-def _assert_same_input(picture: np.ndarray, model: ModelSpec) -> None:
-    """Compare the kernel with the way of the CPU, which calls Pillow."""
+def _assert_same_input(model: ModelSpec, *pictures: np.ndarray) -> None:
+    """Compare the kernel with the way of the CPU, which calls Pillow.
+
+    The pictures, of one size, are given to the kernel together; each of them has to
+    come out as it does alone.
+    """
     planes = run_tool(
         "resize_on_cpu",
-        *picture.shape[:2],
+        *pictures[0].shape[:2],
         model.height,
         model.width,
         int(model.channels == "rgb"),
         model.divide_by,
-        data=picture.tobytes(),
+        len(pictures),
+        data=b"".join(picture.tobytes() for picture in pictures),
     )
 
-    expected, _ = preprocess(picture, model)
+    expected = np.concatenate([preprocess(picture, model)[0] for picture in pictures])
     np.testing.assert_array_equal(
         np.frombuffer(planes, dtype=np.float32).reshape(expected.shape), expected
     )
@@ -46,7 +51,7 @@ def _assert_same_input(picture: np.ndarray, model: ModelSpec) -> None:
 
 @pytest.mark.parametrize("size", SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
 def test_the_kernel_makes_the_input_of_the_model(size: tuple[int, int]) -> None:
-    _assert_same_input(noise(*size), MODEL)
+    _assert_same_input(MODEL, noise(*size))
 
 
 @pytest.mark.parametrize("size", [(720, 1280), (1280, 720), (300, 1000)])
@@ -54,4 +59,12 @@ def test_the_input_need_not_be_a_square_or_rgb(size: tuple[int, int]) -> None:
     """Nor a whole number of blocks: 387 * 641 pixels."""
     model = MODEL._replace(height=387, width=641, channels="bgr", divide_by=57.375)
 
-    _assert_same_input(noise(*size), model)
+    _assert_same_input(model, noise(*size))
+
+
+@pytest.mark.parametrize("count", [2, 3, 4, 8])
+def test_every_picture_of_a_batch_is_made_as_alone(count: int) -> None:
+    """387 * 641 pixels, so a block of the GPU has pixels of two pictures."""
+    model = MODEL._replace(height=387, width=641)
+
+    _assert_same_input(model, *(noise(360, 480, seed) for seed in range(count)))
