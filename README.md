@@ -7,7 +7,7 @@ Follows the objects of a video from frame to frame and gives each one an id. The
 
 Fixing the bugs of the first version (2023) took the total HOTA on 13 synthetic scenes from 64.1 to 88.9, and the new design to 90.1. The scenes catch regressions; they do not measure accuracy on real video.
 
-**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The program runs YOLOX-x with TensorRT 11 on an NVIDIA GPU. CI has no GPU, so the engine has [tests](#checks) that are run by hand. The program of 2023 is described under [The first version](#the-first-version-2023).
+**Status.** The tracker, the video program and their checks run on Python 3.12 and are tested in CI, with stand-in detectors. The program runs D-FINE-S or YOLOX-x with TensorRT 11 on an NVIDIA GPU. CI has no GPU, so the engine has [tests](#checks) that are run by hand. The program of 2023 is described under [The first version](#the-first-version-2023).
 
 ## Results on the synthetic scenes
 
@@ -99,7 +99,7 @@ pip install -r requirements-tensorrt.txt -c constraints.txt
 python inference.py --infer_cfg inference.yaml
 ```
 
-It needs an engine, [built from the checkpoint](#export-the-model-to-onnx) on the machine that runs it. For a model that was trained with Pillow and takes the whole picture stretched to its input, as D-FINE, the input is [prepared on the GPU](#input-prepared-on-the-gpu). In the `detector` section of `inference.yaml`, `model` names the file that says what the model takes and gives, `models/yolox_x.yaml` for YOLOX-x, `engine` the engine file, and `score_thr` the least score of a detection. Set them and the path of the video; a relative path is taken from the folder you run the program in.
+It needs an engine, built on the machine that runs it from the exported model: [D-FINE-S](#d-fine), the model that `inference.yaml` names, or [YOLOX-x](#export-the-model-to-onnx). For a model that was trained with Pillow and takes the whole picture stretched to its input, as D-FINE, the input is [prepared on the GPU](#input-prepared-on-the-gpu). In the `detector` section of `inference.yaml`, `model` names the file that says what the model takes and gives, `models/dfine_s_1280x736.yaml` as the file comes, `engine` the engine file, and `score_thr` the least score of a detection. Set them and the path of the video; a relative path is taken from the folder you run the program in.
 
 ### Export the model to ONNX
 
@@ -118,20 +118,40 @@ The second command writes an FP16 copy for TensorRT 11, which takes the precisio
 
 ### D-FINE
 
-The detector also takes [D-FINE](https://arxiv.org/abs/2410.13842), a detection transformer, described in `models/dfine_s.yaml` for the S size trained on the ten classes of BDD100K. Its ONNX export takes a second input and returns the best pairs of a box and a class. `export/adapt_dfine.py` turns it into the inputs and outputs above, without any code of D-FINE:
+The detector also takes [D-FINE](https://arxiv.org/abs/2410.13842), a detection transformer. Two files describe the S size trained on the ten classes of BDD100K. They differ in the size of the input, which is fixed in the exported model, so each file goes with its own model:
+
+| Definition file | Input, width x height | Model |
+|---|---|---|
+| `models/dfine_s_1280x736.yaml`, the one in `inference.yaml` | 1280x736 | not published yet; it will be attached to the next release |
+| `models/dfine_s.yaml` | 640x640 | `dfine_s_640.onnx` of [release v2.1.0](https://github.com/taylanates24/object_detection_and_tracking/releases/tag/v2.1.0) |
+
+The ONNX export of D-FINE takes a second input and returns the best pairs of a box and a class. `export/adapt_dfine.py` turns it into the inputs and outputs above, without any code of D-FINE. With your own export for 1280x736:
 
 ```bash
-python -m export.adapt_dfine --input dfine.onnx --output model.onnx \
-    --model models/dfine_s.yaml
-python -m export.to_fp16 --input model.onnx --output model_fp16.onnx \
-    --model models/dfine_s.yaml --image frame.jpg
+python -m export.adapt_dfine --input dfine.onnx --output dfine_s_1280x736.onnx \
+    --model models/dfine_s_1280x736.yaml
+python -m export.to_fp16 --input dfine_s_1280x736.onnx \
+    --output dfine_s_1280x736_fp16.onnx \
+    --model models/dfine_s_1280x736.yaml --image frame.jpg
+python -m export.build_engine --input dfine_s_1280x736_fp16.onnx \
+    --output dfine_s_1280x736.engine
 ```
 
-The weights used with this file were trained with code whose licence does not allow commercial use.
+The last command, which needs the GPU, is explained [below](#run-it-with-tensorrt); `dfine_s_1280x736.engine` is the name in `inference.yaml`.
+
+The model of the release has these inputs and outputs already, so it needs no `adapt_dfine`. Build its engine in the same way, with `models/dfine_s.yaml`, and set `model` and `engine` in `inference.yaml` to the two files:
+
+```bash
+python -m export.to_fp16 --input dfine_s_640.onnx --output dfine_s_640_fp16.onnx \
+    --model models/dfine_s.yaml --image frame.jpg
+python -m export.build_engine --input dfine_s_640_fp16.onnx --output dfine_s_640.engine
+```
+
+The weights of both models were trained with code whose licence does not allow commercial use.
 
 ### The detector of an exported model
 
-`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file: `models/yolox_x.yaml` for YOLOX, `models/dfine_s.yaml` for D-FINE. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
+`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file: `models/yolox_x.yaml` for YOLOX, `models/dfine_s_1280x736.yaml` and `models/dfine_s.yaml` for D-FINE. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
 
 ### Run it with TensorRT
 
@@ -155,7 +175,7 @@ An engine runs only with the version of TensorRT that built it and on the kind o
 
 ### Input prepared on the GPU
 
-For a model whose file says `resampling: pil` and `resize: stretch`, as `models/dfine_s.yaml`, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
+For a model whose file says `resampling: pil` and `resize: stretch`, as both files of D-FINE, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
 
 From the second picture of a size on, the copy to the GPU, the resize, the engine and the copy of its outputs back are one [CUDA graph](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html), which the program launches in one call; a picture of another size is run step by step, and the graph is captured again if the next one has its size. If the work cannot be captured, the program says so once and queues it step by step, with the same outputs.
 
@@ -208,7 +228,7 @@ Measured on an RTX 4080 and an i9-13900K under WSL2 with TensorRT 11.5, batch 1,
 
 The papers and repositories behind this code are listed under [Credits](#credits).
 
-The detector of `inference.py` is a TensorRT engine of YOLOX-x, with non maximum suppression on the CPU. For every frame, `tracking.Tracker`:
+The detector of `inference.py` is a TensorRT engine of D-FINE-S, or of YOLOX-x with non maximum suppression on the CPU. For every frame, `tracking.Tracker`:
 
 1. predicts where every track is now, with a constant velocity Kalman filter;
 2. matches the detections with the predicted boxes by intersection over union (IoU), with the Hungarian algorithm; a pair below `iou_threshold` is not a match;
@@ -377,7 +397,7 @@ Papers:
 
 4) [YOLOX: Exceeding YOLO Series in 2021](https://arxiv.org/abs/2107.08430), the network in `export/yolox.py`
 
-5) [D-FINE: Redefine Regression Task in DETRs as Fine-grained Distribution Refinement](https://arxiv.org/abs/2410.13842), the model of `models/dfine_s.yaml`
+5) [D-FINE: Redefine Regression Task in DETRs as Fine-grained Distribution Refinement](https://arxiv.org/abs/2410.13842), the model of `models/dfine_s_1280x736.yaml` and `models/dfine_s.yaml`
 
 Repositories:
 

@@ -6,6 +6,8 @@ import pytest
 import yaml
 
 from config import KEYS, Config, DetectorConfig, Settings, read_config, read_settings
+from detection.model import read_model
+from detection.resample import runs_on_gpu
 from evaluation.runner import ROOT
 from tracking import TrackerConfig
 
@@ -262,3 +264,10 @@ def test_the_config_of_the_repository_is_accepted() -> None:
 
     # taken from the folder the program is run in, not from a fixed one
     assert not Path(config.input_video).is_absolute()
+
+
+def test_the_model_of_the_config_of_the_repository_is_there() -> None:
+    """And both programs run it: the C++ version takes no other kind."""
+    config = read_config(str(ROOT / "inference.yaml"))
+
+    assert runs_on_gpu(read_model(str(ROOT / config.detector.model)))
