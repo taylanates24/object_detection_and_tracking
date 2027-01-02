@@ -267,6 +267,24 @@ def test_boxes_of_another_shape_are_refused(shape: tuple[int, ...], count: int) 
     assert tracker.update(None, DT).age.tolist() == [DT]  # the frame did not count
 
 
+@pytest.mark.parametrize("name", ["scores", "labels"])
+@pytest.mark.parametrize("shape", [(), (2, 1), (1, 2), (2, 2), (0, 1)])
+def test_scores_and_labels_of_another_shape_are_refused(
+    name: str, shape: tuple[int, ...]
+) -> None:
+    tracker = Tracker()
+    _seen_twice(tracker)
+    wrong = _found(_car(300), _car(500))._replace(**{name: np.ones(shape)})
+    message = re.escape(f"{name} must have shape (n,), got {shape}")
+
+    with pytest.raises(ValueError, match=message):
+        tracker.update(wrong, DT)
+
+    after = tracker.update(_found(_car(100), _car(300)), DT)
+    assert after.ids.tolist() == [0, 1]  # the refused frame used no id
+    assert after.age.tolist() == [0.0, 0.0]
+
+
 @pytest.mark.parametrize("boxes", [[], np.zeros((0, 4))], ids=["(0,)", "(0, 4)"])
 def test_a_frame_without_boxes_loses_the_tracks(boxes: list | np.ndarray) -> None:
     tracker = Tracker()
