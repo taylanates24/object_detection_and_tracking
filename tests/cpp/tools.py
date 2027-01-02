@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tracking import Detections, TrackerConfig, Tracks
+from motkit.tracking import Detections, TrackerConfig, Tracks
 
 BUILD_DIR = Path(__file__).parents[2] / "cpp" / "build"
 KEEP_LOST = 0.1  # seconds

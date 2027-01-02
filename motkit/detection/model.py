@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 import numpy as np
 import yaml
 
-from config_checks import Rules, check_keys, check_mapping, check_values
+from motkit.config_checks import Rules, check_keys, check_mapping, check_values
 
 
 def _is_name_list(value: list[Any]) -> bool:

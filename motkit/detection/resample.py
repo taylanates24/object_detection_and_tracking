@@ -1,11 +1,12 @@
 """The numbers of the preparation of a model input on a GPU, computed on the CPU.
 
-`detection.cuda_preprocess` must make the input that `detection.preprocess` makes,
-bit by bit. For a model that was trained with Pillow, that needs the bilinear resize
-of Pillow for 8 bit pictures, as in its `src/libImaging/Resample.c` (version 13.0.0):
-two passes with integer weights of 22 bits, the result rounded to 8 bits between
-them. The weights are computed here, with the double precision that Pillow uses, so
-the GPU only adds integers. Nothing here needs CUDA.
+`motkit.detection.cuda_preprocess` must make the input that
+`motkit.detection.preprocess` makes, bit by bit. For a model that was trained with
+Pillow, that needs the bilinear resize of Pillow for 8 bit pictures, as in its
+`src/libImaging/Resample.c` (version 13.0.0): two passes with integer weights of 22
+bits, the result rounded to 8 bits between them. The weights are computed here, with
+the double precision that Pillow uses, so the GPU only adds integers. Nothing here needs
+CUDA.
 """
 
 import math
@@ -13,7 +14,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from detection.model import ModelSpec
+from motkit.detection.model import ModelSpec
 
 PRECISION_BITS = 22  # of a weight: 1.0 is 1 << PRECISION_BITS
 

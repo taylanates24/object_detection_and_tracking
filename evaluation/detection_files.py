@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from tracking import Detections
+from motkit.tracking import Detections
 
 ROOT = Path(__file__).resolve().parents[1]
 META = "meta.json"

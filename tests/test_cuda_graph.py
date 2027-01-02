@@ -19,13 +19,13 @@ pytest.importorskip("onnxruntime")
 
 from cuda.bindings import runtime as cuda  # noqa: E402
 
-from detection.cuda_detector import CudaDetector  # noqa: E402
-from detection.cuda_graph import CudaGraph  # noqa: E402
-from detection.cuda_status import checked  # noqa: E402
-from detection.model import ModelSpec  # noqa: E402
-from detection.preprocess import preprocess  # noqa: E402
-from detection.trt_engine import TrtEngine  # noqa: E402
 from export import build_engine  # noqa: E402
+from motkit.detection.cuda_detector import CudaDetector  # noqa: E402
+from motkit.detection.cuda_graph import CudaGraph  # noqa: E402
+from motkit.detection.cuda_status import checked  # noqa: E402
+from motkit.detection.model import ModelSpec  # noqa: E402
+from motkit.detection.preprocess import preprocess  # noqa: E402
+from motkit.detection.trt_engine import TrtEngine  # noqa: E402
 from tests.resize_cases import noise  # noqa: E402
 from tests.test_trt_engine import _a_gpu, _small_model  # noqa: E402, F401
 

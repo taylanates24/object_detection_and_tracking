@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import yaml
 
-from detection.model import ModelSpec
+from motkit.detection.model import ModelSpec
 from scripts import bench_detector
 
 MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
@@ -144,7 +144,9 @@ def _command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: Engine) ->
     """Stand in for the GPU; return the arguments that name a model and pictures."""
     stubs = {
         "tensorrt": types.SimpleNamespace(__version__="0.0"),
-        "detection.trt_engine": types.SimpleNamespace(TrtEngine=lambda path: engine),
+        "motkit.detection.trt_engine": types.SimpleNamespace(
+            TrtEngine=lambda path: engine
+        ),
     }
     for name, stub in stubs.items():
         monkeypatch.setitem(sys.modules, name, stub)

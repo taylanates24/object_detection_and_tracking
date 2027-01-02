@@ -1,4 +1,4 @@
-"""`detection/cuda_detector.py` with a preprocessor, an engine and graphs that are not.
+"""`motkit/detection/cuda_detector.py` with stand-ins for its parts.
 
 The kernel, a real engine and real graphs are tested on a GPU, in
 tests/test_cuda_preprocess.py, tests/test_cuda_graph.py and
@@ -12,10 +12,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from detection.cuda_detector import CudaDetector
-from detection.detector import ModelDetector
-from detection.model import ModelSpec
-from detection.preprocess import Scale
+from motkit.detection.cuda_detector import CudaDetector
+from motkit.detection.detector import ModelDetector
+from motkit.detection.model import ModelSpec
+from motkit.detection.preprocess import Scale
 
 MODEL = ModelSpec(("car",), 32, 64, "stretch", None, "rgb", 255, None, "pil")
 # what is done for one picture: without a graph, at its capture, and from it
@@ -115,9 +115,9 @@ def log(monkeypatch: pytest.MonkeyPatch) -> list:
         ("cuda_preprocess", {"CudaPreprocessor": Preprocessor}),
         ("cuda_graph", {"CudaGraph": Graph}),
     ):
-        stub = types.ModuleType(f"detection.{name}")
+        stub = types.ModuleType(f"motkit.detection.{name}")
         vars(stub).update(contents)
-        monkeypatch.setitem(sys.modules, f"detection.{name}", stub)
+        monkeypatch.setitem(sys.modules, f"motkit.detection.{name}", stub)
     return done
 
 
@@ -195,7 +195,7 @@ def test_a_capture_that_fails_is_said_once_and_the_work_goes_on(
         def __init__(self, *arguments: Any, **options: Any) -> None:
             raise RuntimeError("CUDA failed: cudaErrorStreamCaptureInvalidated")
 
-    sys.modules["detection.cuda_graph"].CudaGraph = Refused  # type: ignore[attr-defined]
+    sys.modules["motkit.detection.cuda_graph"].CudaGraph = Refused  # type: ignore[attr-defined]
     detector = CudaDetector(MODEL, Engine(log), 0.4)
 
     done = [_detect(detector, log) for _ in range(4)]

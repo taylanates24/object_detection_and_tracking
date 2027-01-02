@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from detection.model import ModelSpec
+from motkit.detection.model import ModelSpec
 
 
 class Scale(NamedTuple):

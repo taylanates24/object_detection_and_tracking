@@ -1,5 +1,6 @@
-// What the kernel of detection/resize.cu is called with. The GPU and the test of the
-// kernel on the CPU both take it from here, so the test covers the order and the types.
+// What the kernel of motkit/detection/resize.cu is called with. The GPU and the test of
+// the kernel on the CPU both take it from here, so the test covers the order and the
+// types.
 #pragma once
 
 #include <tuple>

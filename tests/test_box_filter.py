@@ -1,10 +1,10 @@
-"""The constant velocity filter of `tracking.kalman`."""
+"""The constant velocity filter of `motkit.tracking.kalman`."""
 
 import numpy as np
 import pytest
 
-from tracking import kalman
-from tracking.kalman import MIN_SIZE, MotionNoise, States
+from motkit.tracking import kalman
+from motkit.tracking.kalman import MIN_SIZE, MotionNoise, States
 
 NOISE = MotionNoise()
 EVERY_PART = np.eye(4)  # the four parts of a box do not depend on each other

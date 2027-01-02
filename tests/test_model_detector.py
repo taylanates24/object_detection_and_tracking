@@ -1,12 +1,12 @@
-"""`detection/detector.py`, with an engine that stands in for a model."""
+"""`motkit/detection/detector.py`, with an engine that stands in for a model."""
 
 import numpy as np
 import pytest
 
-from detection.detector import ModelDetector, batch_hint
-from detection.model import ModelSpec
-from inference import Detector, process_frame
-from tracking import Tracker
+from motkit.detection.detector import ModelDetector, batch_hint
+from motkit.detection.model import ModelSpec
+from motkit.program import Detector, process_frame
+from motkit.tracking import Tracker
 
 # 32 high, 64 wide: a swap of the two changes the input and the boxes
 MODEL = ModelSpec(("car", "bus"), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")

@@ -1,10 +1,10 @@
-"""`detection/postprocess.py`: from the outputs of a model to detections."""
+"""`motkit/detection/postprocess.py`: from the outputs of a model to detections."""
 
 import numpy as np
 import pytest
 
-from detection.postprocess import Selection, nms, postprocess
-from detection.preprocess import Scale
+from motkit.detection.postprocess import Selection, nms, postprocess
+from motkit.detection.preprocess import Scale
 
 SAME_SIZE = Scale(1, 1)
 

@@ -32,18 +32,25 @@ pytest.importorskip("onnxruntime")
 
 from cuda.bindings import runtime as cuda  # noqa: E402
 
-import inference  # noqa: E402
-from config import DetectorConfig  # noqa: E402
-from detection.cuda_detector import CudaDetector  # noqa: E402
-from detection.detector import ModelDetector  # noqa: E402
-from detection.model import read_model  # noqa: E402
-from detection.trt_engine import TrtEngine  # noqa: E402
 from export import build_engine  # noqa: E402
+from motkit.config import DetectorConfig  # noqa: E402
+from motkit.detection.cuda_detector import CudaDetector  # noqa: E402
+from motkit.detection.detector import ModelDetector  # noqa: E402
+from motkit.detection.model import read_model  # noqa: E402
+from motkit.detection.trt_engine import TrtEngine  # noqa: E402
+from motkit.program import (  # noqa: E402
+    Detector,
+    EarlyDetector,
+    load_detector,
+    look_ahead,
+    process_frame,
+    start_on_each,
+)
+from motkit.tracking import Tracker  # noqa: E402
+from motkit.video import Frame  # noqa: E402
 from tests.golden.model import harness  # noqa: E402
 from tests.golden.model.compare import Record, same_objects  # noqa: E402
 from tests.golden.model.records import PICTURES_CSV, read_record  # noqa: E402
-from tracking import Tracker  # noqa: E402
-from video import Frame  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -70,7 +77,7 @@ def _a_gpu() -> None:
 class Engines(NamedTuple):
     """One engine file of the model in two detectors."""
 
-    program: inference.Detector  # as the program makes it
+    program: Detector  # as the program makes it
     cpu: ModelDetector  # the input is made on the CPU
     stepped: CudaDetector  # the input is made on the GPU, without graphs
     least: float  # the part of the objects that it must find
@@ -86,7 +93,7 @@ def engine(
     built: Path = tmp_path_factory.mktemp("engine") / "model.engine"
     build_engine.build_engine(path, str(built))
     section = DetectorConfig(str(harness.MODEL_FILE), str(built), harness.SCORE_THR)
-    program = inference.load_detector(section)
+    program = load_detector(section)
     model = read_model(str(harness.MODEL_FILE))
     cpu = ModelDetector(model, TrtEngine(str(built)), harness.SCORE_THR)
     stepped = CudaDetector(model, TrtEngine(str(built)), harness.SCORE_THR, graph=False)
@@ -166,20 +173,20 @@ def test_images_that_overlap_on_the_gpu_give_what_they_give_one_by_one(
     engine: Engines,
 ) -> None:
     program = engine.program
-    assert isinstance(program, inference.EarlyDetector)
+    assert isinstance(program, EarlyDetector)
     pictures = [harness.read_picture(name) for name in harness.picture_names()]
     images = [*pictures, *harness.frames(), *pictures[::-1]]
     expected = [program.detect(image) for image in images]
     one_by_one, overlapping = Tracker(), Tracker()
 
     frames = (Frame(n, n / harness.FPS, image) for n, image in enumerate(images))
-    work = inference.start_on_each(frames, program, lambda number: True)
+    work = start_on_each(frames, program, lambda number: True)
     seen = 0
-    for frame, finder in inference.look_ahead(work):
+    for frame, finder in look_ahead(work):
         number, image = frame.number, frame.image
         assert finder is not None
         found = finder.detect(image)
-        tracks = inference.process_frame(image, finder, overlapping, 1 / harness.FPS)
+        tracks = process_frame(image, finder, overlapping, 1 / harness.FPS)
         for one, other in zip(
             (*expected[number], *one_by_one.update(expected[number], 1 / harness.FPS)),
             (*found, *tracks),

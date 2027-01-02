@@ -1,4 +1,4 @@
-"""`inference.py`: what it hands from the detector to the tracker."""
+"""`motkit/program.py`: what it hands from the detector to the tracker."""
 
 import subprocess
 import sys
@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 
 from evaluation.runner import ROOT
-from tests.golden.harness import import_inference
-from tracking import Detections, Tracker
+from motkit.tracking import Detections, Tracker
+from tests.golden.harness import import_program
 
-inference = import_inference()
+program = import_program()
 
 CARS = [[100.0, 100.0, 180.0, 180.0], [300.0, 300.0, 380.0, 380.0]]
 
@@ -43,7 +43,7 @@ def test_the_program_is_imported_without_the_packages_of_the_model() -> None:
 def test_the_tracker_gets_what_the_detector_found() -> None:
     detector = Detector(CARS, [3, 7], [0.9, 0.6])
 
-    tracks = inference.process_frame(None, detector, Tracker(), 1 / 30)
+    tracks = program.process_frame(None, detector, Tracker(), 1 / 30)
 
     assert tracks.labels.tolist() == [3, 7]
     assert tracks.scores.tolist() == pytest.approx([0.9, 0.6])
@@ -53,10 +53,10 @@ def test_the_tracker_gets_what_the_detector_found() -> None:
 def test_a_skipped_frame_loses_nothing_and_an_empty_one_does() -> None:
     tracker = Tracker()
     seen = Detector(CARS, [2, 2], [0.9, 0.9])
-    inference.process_frame(None, seen, tracker, 1 / 30)
+    program.process_frame(None, seen, tracker, 1 / 30)
 
-    skipped = inference.process_frame(None, None, tracker, 1 / 30)
-    empty = inference.process_frame(None, Detector([], [], []), tracker, 1 / 30)
+    skipped = program.process_frame(None, None, tracker, 1 / 30)
+    empty = program.process_frame(None, Detector([], [], []), tracker, 1 / 30)
 
     assert skipped.lost.tolist() == [False, False]
     assert empty.lost.tolist() == [True, True]

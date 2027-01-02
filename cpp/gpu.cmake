@@ -13,7 +13,7 @@ find_library(NVRTC_BUILTINS nvrtc-builtins PATHS ${SORT_CUDA_DIR}/lib NO_DEFAULT
 find_library(NVINFER libnvinfer.so.11 PATHS ${SORT_TENSORRT_LIB} NO_DEFAULT_PATH REQUIRED)
 
 # The program compiles the kernel when it starts, so it holds the text of it.
-set(RESIZE_CU_FILE ${PROJECT_SOURCE_DIR}/../detection/resize.cu)
+set(RESIZE_CU_FILE ${PROJECT_SOURCE_DIR}/../motkit/detection/resize.cu)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${RESIZE_CU_FILE})
 file(READ ${RESIZE_CU_FILE} RESIZE_CU)
 configure_file(src/gpu/resize_source.cpp.in resize_source.cpp @ONLY)

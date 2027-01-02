@@ -1,5 +1,5 @@
-// Runs the kernel of detection/resize.cu on the CPU, for the tests: the file itself is
-// compiled here, and its threads run one after the other.
+// Runs the kernel of motkit/detection/resize.cu on the CPU, for the tests: the file
+// itself is compiled here, and its threads run one after the other.
 //
 //   resize_on_cpu height width new_height new_width reverse_channels divide_by count
 //
@@ -35,7 +35,7 @@ static Index threadIdx;
 // NOLINTEND(bugprone-reserved-identifier, readability-identifier-naming)
 using std::min;
 
-#include "detection/resize.cu"
+#include "motkit/detection/resize.cu"
 
 namespace {
 

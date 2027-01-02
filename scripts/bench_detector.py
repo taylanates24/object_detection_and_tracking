@@ -38,10 +38,10 @@ from typing import Any, NamedTuple, Protocol, Self
 import cv2
 import numpy as np
 
-from detection.detector import Engine
-from detection.model import ModelSpec, read_model
-from detection.postprocess import Selection, postprocess
-from detection.preprocess import Scale, preprocess
+from motkit.detection.detector import Engine
+from motkit.detection.model import ModelSpec, read_model
+from motkit.detection.postprocess import Selection, postprocess
+from motkit.detection.preprocess import Scale, preprocess
 
 STAGES = ("decode", "preprocess", "inference", "postprocess")
 MODEL_STAGES = ("submit", "wait", "engine", "nms", "total")  # of --model-only
@@ -518,7 +518,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
 
     import tensorrt  # needs a GPU, as the engine below
 
-    from detection.trt_engine import TrtEngine
+    from motkit.detection.trt_engine import TrtEngine
 
     plan = Plan(options.warmup, options.rounds, options.score_thr, options.nms_pictures)
     take = partial(model_turn, outputs={}) if options.model_only else program_turn

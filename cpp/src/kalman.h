@@ -1,4 +1,4 @@
-// The constant velocity Kalman filter of tracking/kalman.py, which explains it.
+// The constant velocity Kalman filter of motkit/tracking/kalman.py, which explains it.
 //
 // The sums are made in the same order as there, so that the two give the same bits.
 #pragma once

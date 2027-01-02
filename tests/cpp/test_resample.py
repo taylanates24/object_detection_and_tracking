@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from detection.model import ModelSpec, read_model
-from detection.preprocess import preprocess
-from detection.resample import weight_table
+from motkit.detection.model import ModelSpec, read_model
+from motkit.detection.preprocess import preprocess
+from motkit.detection.resample import weight_table
 from tests.cpp.tools import run_tool
 from tests.resize_cases import SIZES, noise
 

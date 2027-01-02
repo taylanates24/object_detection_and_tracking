@@ -1,14 +1,14 @@
 """A detector of a TensorRT engine that prepares the input of the model on the GPU.
 
 The picture goes to the GPU once, as it is; the resize and the rest of
-`detection.preprocess` are done there, and the engine runs on the result, all on the
-stream of the engine. The input is the one of the CPU bit by bit, so the detections
-are the same as those of `ModelDetector`.
+`motkit.detection.preprocess` are done there, and the engine runs on the result, all
+on the stream of the engine. The input is the one of the CPU bit by bit, so the
+detections are the same as those of `ModelDetector`.
 
 From the second picture of a size on, all of this work, from the copy of the picture
-to the GPU to the copies of the outputs back, is a CUDA graph (`detection.cuda_graph`)
-that is launched as one piece. A picture of another size is run step by step, and the
-graph is captured again if the next one has its size.
+to the GPU to the copies of the outputs back, is a CUDA graph
+(`motkit.detection.cuda_graph`) that is launched as one piece. A picture of another
+size is run step by step, and the graph is captured again if the next one has its size.
 
 `CudaDetector.start` queues the work of a picture and returns, so the host can do
 something else until it asks for the detections. There is memory for one picture:
@@ -22,13 +22,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from detection.detector import Engine, ModelDetector, Outputs, batch_hint
-from detection.model import ModelSpec
-from detection.preprocess import Scale
-from tracking import Detections
+from motkit.detection.detector import Engine, ModelDetector, Outputs, batch_hint
+from motkit.detection.model import ModelSpec
+from motkit.detection.preprocess import Scale
+from motkit.tracking import Detections
 
 if TYPE_CHECKING:  # both need the CUDA packages
-    from detection.cuda_graph import CudaGraph
+    from motkit.detection.cuda_graph import CudaGraph
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ class CudaDetector(ModelDetector):
         """Make a detector of a model and compile the kernel that prepares its input.
 
         Args:
-            model: A model for which `detection.resample.runs_on_gpu` is true.
+            model: A model for which `motkit.detection.resample.runs_on_gpu` is true.
             engine: An engine of the model, with a float32 input of its size.
             score_thr: A detection needs a score above this.
             several_classes: As in `ModelDetector`.
@@ -131,7 +131,7 @@ class CudaDetector(ModelDetector):
                 f"engine takes {engine.input_type} of shape {engine.input_shape}."
                 + batch_hint(engine.input_shape)
             )
-        from detection.cuda_preprocess import CudaPreprocessor  # needs a GPU
+        from motkit.detection.cuda_preprocess import CudaPreprocessor  # needs a GPU
 
         self._gpu_engine = engine
         self._preprocessor = CudaPreprocessor(
@@ -211,7 +211,7 @@ class CudaDetector(ModelDetector):
         If it cannot be captured, say so once and go on without graphs; the outputs
         are the same.
         """
-        from detection.cuda_graph import CudaGraph  # needs a GPU
+        from motkit.detection.cuda_graph import CudaGraph  # needs a GPU
 
         try:
             return CudaGraph(

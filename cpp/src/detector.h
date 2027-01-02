@@ -1,6 +1,6 @@
 // Finds the objects in pictures with a model that runs on a GPU, as
-// detection/cuda_detector.py does, which explains it. One run of the model takes a
-// batch of pictures, as many as the engine was built for; Python runs a batch of 1.
+// motkit/detection/cuda_detector.py does, which explains it. One run of the model takes
+// a batch of pictures, as many as the engine was built for; Python runs a batch of 1.
 // What the GPU does is behind `GpuWork`, so the order of the work is tested without
 // one.
 #pragma once

@@ -4,6 +4,7 @@ The detector is replaced by a replay of pre-generated boxes, so the timings cove
 the tracker only: matching, Kalman filtering, track bookkeeping and, optionally,
 drawing. Of a tree whose `process_frame` takes a tracker, that function, the choice
 of the tracks to show and `draw_tracks` are timed; of an older tree, `process_frame`.
+The program is `motkit/program.py`, and in older trees `inference.py`.
 
 Scenarios:
     A: the same 10 objects stay visible in every frame.
@@ -171,6 +172,12 @@ def load_frames(path: Path, scenario: str) -> list[tuple]:
     return [(list(boxes[span]), labels[span], scores[span]) for span in spans]
 
 
+def beside(program: types.ModuleType, name: str) -> types.ModuleType:
+    """Import a module of the tree that lies beside its program."""
+    package = program.__package__  # "motkit", or "" for `inference.py`
+    return importlib.import_module(f"{package}.{name}" if package else name)
+
+
 class ReplayDetector:
     """Stand-in for the detector that returns pre-generated detections.
 
@@ -179,8 +186,9 @@ class ReplayDetector:
 
     class_names = CLASS_NAMES
 
-    def __init__(self, frames: list[tuple]) -> None:
+    def __init__(self, frames: list[tuple], pack: Any = None) -> None:
         self.frames = frames
+        self.pack = pack  # `Detections` of the tree, if it has `detect`
         self.index = 0
         self.detector = types.SimpleNamespace(CLASSES=CLASS_NAMES)
 
@@ -190,21 +198,24 @@ class ReplayDetector:
 
     def detect(self, image: np.ndarray) -> object:
         """The same detections, as a tree with the `detect` interface takes them."""
-        from tracking import Detections  # of the tree that is timed
-
         boxes, labels, scores = self.frames[self.index]
-        return Detections(np.array(boxes).reshape(-1, 4), scores, labels)
+        return self.pack(np.array(boxes).reshape(-1, 4), scores, labels)
 
 
 def load_inference(repo: Path) -> types.ModuleType:
-    """Import `inference` from a source tree without the TensorRT detector."""
+    """Import the program of a source tree, without its TensorRT detector."""
     stub = types.ModuleType("detector")
     stub.Detector = ReplayDetector
     sys.modules["detector"] = stub
     sys.path.insert(0, str(repo))
-    module = importlib.import_module("inference")
-    if Path(module.__file__).resolve().parent != repo:
-        raise SystemExit(f"imported {module.__file__}, expected a file in {repo}")
+    program = repo / "motkit" / "program.py"
+    if program.is_file():
+        module = importlib.import_module("motkit.program")
+    else:
+        program = repo / "inference.py"
+        module = importlib.import_module("inference")
+    if Path(module.__file__).resolve() != program.resolve():
+        raise SystemExit(f"imported {module.__file__}, expected {program}")
     return module
 
 
@@ -239,10 +250,10 @@ def replay_tracks(
     """Run a tree whose `process_frame` takes a tracker, and time each frame."""
     read_settings = getattr(inference, "read_settings", None)
     if read_settings is None:  # later trees keep it in `config.py`
-        read_settings = importlib.import_module("config").read_settings
+        read_settings = beside(inference, "config").read_settings
     settings = read_settings(cfg, "inference.yaml")
     tracker = inference.Tracker(settings.tracker)
-    detector = ReplayDetector(frames)
+    detector = ReplayDetector(frames, beside(inference, "tracking").Detections)
     blank = np.zeros(IMAGE_SHAPE, dtype=np.uint8)
     durations = []
     seen: set[int] = set()
@@ -383,7 +394,8 @@ def run(args: argparse.Namespace) -> None:
     """Measure every scenario with drawing off and on."""
     os.sched_setaffinity(0, {args.cpu})
     args.repo = args.repo.resolve()
-    if not (args.repo / "tracking").is_dir():  # `v0-legacy` has a pool of ids
+    packages = [args.repo / name for name in ("motkit", "tracking")]
+    if not any(path.is_dir() for path in packages):  # `v0-legacy` has a pool of ids
         seen = objects_before_first_death(tracker_settings(args.repo)["max_age"])
         if seen >= ID_POOL:
             raise SystemExit(f"scenario B needs {seen} IDs before any is returned")

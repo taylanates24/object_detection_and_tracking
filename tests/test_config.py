@@ -1,15 +1,22 @@
-"""`config.py`: the config file of the program."""
+"""`motkit/config.py`: the config file of the program."""
 
 from pathlib import Path
 
 import pytest
 import yaml
 
-from config import KEYS, Config, DetectorConfig, Settings, read_config, read_settings
-from detection.model import read_model
-from detection.resample import runs_on_gpu
 from evaluation.runner import ROOT
-from tracking import TrackerConfig
+from motkit.config import (
+    KEYS,
+    Config,
+    DetectorConfig,
+    Settings,
+    read_config,
+    read_settings,
+)
+from motkit.detection.model import read_model
+from motkit.detection.resample import runs_on_gpu
+from motkit.tracking import TrackerConfig
 
 FILE = {
     "tracker": {"max_age": 2},

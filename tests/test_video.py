@@ -1,4 +1,4 @@
-"""`video.py`: what it takes from a video file."""
+"""`motkit/video.py`: what it takes from a video file."""
 
 import types
 from pathlib import Path
@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from video import frame_rate, open_video
+from motkit.video import frame_rate, open_video
 
 
 @pytest.mark.parametrize("fps", [0.0, -1.0, float("nan"), float("inf")])

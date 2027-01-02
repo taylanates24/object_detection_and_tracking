@@ -1,5 +1,5 @@
-// From the outputs of a model to detections, as in detection/postprocess.py, for a
-// model that gives no duplicate boxes: there is no suppression here.
+// From the outputs of a model to detections, as in motkit/detection/postprocess.py, for
+// a model that gives no duplicate boxes: there is no suppression here.
 #pragma once
 
 #include <cstddef>

@@ -18,12 +18,12 @@ import numpy as np
 import pytest
 import yaml
 
-import inference
-from config import read_config
-from detection.postprocess import Selection, postprocess
-from detection.preprocess import Scale
+from motkit import program
+from motkit.config import read_config
+from motkit.detection.postprocess import Selection, postprocess
+from motkit.detection.preprocess import Scale
+from motkit.tracking import Detections
 from tests.cpp.tools import tool
-from tracking import Detections
 
 CLASSES = ("pedestrian", "rider", "car")
 INPUT = (64, 32)  # width, height of the model
@@ -151,7 +151,7 @@ def _cpp(
 
 def _python(config: str, fails_at: int | None = None) -> None:
     detector = Detector(fails_at)
-    inference.run(read_config(config), lambda section: detector)
+    program.run(read_config(config), lambda section: detector)
 
 
 def _frames(path: Path) -> list[np.ndarray]:
@@ -398,7 +398,7 @@ def _refused(folder: Path, output: str, **values: object) -> None:
     config = _write_config(folder, output, **values)
     loaded: list = []
     with pytest.raises(SystemExit) as stopped:
-        inference.run(read_config(config), loaded.append)
+        program.run(read_config(config), loaded.append)
 
     # no run has an output: the program would fail, if it got so far as to load
     done = _cpp(folder, config, pictures=0)

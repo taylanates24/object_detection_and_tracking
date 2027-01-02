@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from tracking.matching import match
+from motkit.tracking.matching import match
 
 SCORE_TOLERANCE = 0.001
 BOX_TOLERANCE = 0.01  # pixels

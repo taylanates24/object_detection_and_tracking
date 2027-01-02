@@ -18,11 +18,11 @@ import numpy as np
 import pytest
 import yaml
 
-import inference
-from config import DetectorConfig, read_config
+from motkit import program
+from motkit.config import DetectorConfig, read_config
+from motkit.tracking import Detections
+from motkit.video import Frame, Video, open_output
 from tests.time_limit import limited_time  # noqa: F401 - a fixture
-from tracking import Detections
-from video import Frame, Video, open_output
 
 pytestmark = pytest.mark.usefixtures("limited_time")
 
@@ -163,7 +163,7 @@ def _write_config(
 
 
 @pytest.fixture
-def program(tmp_path: Path) -> Callable:
+def play(tmp_path: Path) -> Callable:
     """Run the program on a video in `tmp_path`; return the frames it wrote."""
 
     def run(detector: Detector, tracker: str = "", save: bool = True) -> list:
@@ -171,7 +171,7 @@ def program(tmp_path: Path) -> Callable:
         if not (tmp_path / "in.mp4").exists():
             _make_video(tmp_path / "in.mp4")
         config = read_config(_write_config(tmp_path, tracker, save))
-        inference.run(config, lambda section: detector)
+        program.run(config, lambda section: detector)
         return _read_video(out) if out.exists() else []
 
     return run
@@ -179,9 +179,9 @@ def program(tmp_path: Path) -> Callable:
 
 @both_kinds
 def test_every_frame_is_written_at_the_size_of_the_input(
-    program: Callable, kind: type[Detector]
+    play: Callable, kind: type[Detector]
 ) -> None:
-    frames = program(kind())
+    frames = play(kind())
 
     assert [_number(frame) for frame in frames] == list(range(FRAMES))
     assert frames[0].shape == (SIZE[1], SIZE[0], 3)
@@ -189,9 +189,9 @@ def test_every_frame_is_written_at_the_size_of_the_input(
 
 @both_kinds
 def test_the_box_is_drawn_where_the_object_is_once_it_is_confirmed(
-    program: Callable, kind: type[Detector]
+    play: Callable, kind: type[Detector]
 ) -> None:
-    frames = program(kind())
+    frames = play(kind())
 
     y1, x1, y2, x2 = CAR
     bottom = [frame[y2, (x1 + x2) // 2].max() > 60 for frame in frames]
@@ -202,9 +202,9 @@ def test_the_box_is_drawn_where_the_object_is_once_it_is_confirmed(
 
 
 def test_a_frame_without_objects_is_written_as_it_is(
-    program: Callable, tmp_path: Path
+    play: Callable, tmp_path: Path
 ) -> None:
-    frames = program(Detector(lambda number: []))
+    frames = play(Detector(lambda number: []))
 
     for before, after in zip(_read_video(tmp_path / "in.mp4"), frames, strict=True):
         assert np.abs(before.astype(int) - after.astype(int)).mean() < 2
@@ -212,11 +212,11 @@ def test_a_frame_without_objects_is_written_as_it_is(
 
 @both_kinds
 def test_the_detector_gets_only_the_frames_that_are_not_skipped(
-    program: Callable, kind: type[Detector]
+    play: Callable, kind: type[Detector]
 ) -> None:
     detector = kind()
 
-    program(detector, "skip_frame: 2")
+    play(detector, "skip_frame: 2")
 
     assert detector.seen == [0, 3, 6, 9]
 
@@ -228,11 +228,11 @@ def _moving(number: int) -> list:
 
 @pytest.mark.parametrize("tracker", ["", "skip_frame: 1", "skip_frame: 4"])
 def test_a_detector_that_starts_early_changes_no_frame(
-    program: Callable, tracker: str
+    play: Callable, tracker: str
 ) -> None:
-    expected = program(Detector(_moving), tracker)
+    expected = play(Detector(_moving), tracker)
 
-    frames = program(Early(_moving), tracker)
+    frames = play(Early(_moving), tracker)
 
     assert [_number(frame) for frame in frames] == list(range(FRAMES))
     assert sum(map(_has_a_drawing, expected)) >= FRAMES - 5
@@ -241,7 +241,7 @@ def test_a_detector_that_starts_early_changes_no_frame(
 
 @both_kinds
 def test_a_frame_that_was_written_is_not_touched_again(
-    program: Callable, monkeypatch: pytest.MonkeyPatch, kind: type[Detector]
+    play: Callable, monkeypatch: pytest.MonkeyPatch, kind: type[Detector]
 ) -> None:
     """Its image may be used for another frame then; here it turns white at once."""
 
@@ -260,8 +260,8 @@ def test_a_frame_that_was_written_is_not_touched_again(
 
                 yield types.SimpleNamespace(write=write)
 
-        monkeypatch.setattr(inference, "open_output", kept)
-        program(kind(_moving))
+        monkeypatch.setattr(program, "open_output", kept)
+        play(kind(_moving))
         return images
 
     expected = written(spoil=False)
@@ -270,10 +270,10 @@ def test_a_frame_that_was_written_is_not_touched_again(
     np.testing.assert_array_equal(written(spoil=True), expected)
 
 
-def test_the_next_frame_is_started_before_one_is_tracked(program: Callable) -> None:
+def test_the_next_frame_is_started_before_one_is_tracked(play: Callable) -> None:
     detector = Early()
 
-    program(detector)
+    play(detector)
 
     expected = ["start 0"]
     for number in range(1, FRAMES):
@@ -284,23 +284,23 @@ def test_the_next_frame_is_started_before_one_is_tracked(program: Callable) -> N
 
 @pytest.mark.parametrize("error", [ValueError, KeyboardInterrupt])
 def test_what_was_started_is_waited_for_when_the_program_stops(
-    program: Callable,
+    play: Callable,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     error: type[BaseException],
 ) -> None:
     detector = Early()
-    draw = inference.draw_tracks
+    draw = program.draw_tracks
 
     def stops_at_frame_3(frame: np.ndarray, *rest: object) -> None:
         if _number(frame) == 3:
             raise error("no pen")
         draw(frame, *rest)
 
-    monkeypatch.setattr(inference, "draw_tracks", stops_at_frame_3)
+    monkeypatch.setattr(program, "draw_tracks", stops_at_frame_3)
 
     with pytest.raises(error, match="no pen") as failed:
-        program(detector)
+        play(detector)
 
     # the traceback keeps the generators alive, so `run` itself has to close them
     assert failed.traceback
@@ -317,25 +317,23 @@ def test_a_short_video_is_worked_on_to_its_end(count: int) -> None:
     ]
     detector = Early()
 
-    started = inference.start_on_each(frames, detector, lambda number: True)
+    started = program.start_on_each(frames, detector, lambda number: True)
     found = [
         (_number(frame.image), len(finder.detect(frame.image).labels))
-        for frame, finder in inference.look_ahead(started)
+        for frame, finder in program.look_ahead(started)
     ]
 
     assert found == [(number, 1) for number in range(count)]
 
 
-def test_no_file_is_written_without_save_video(
-    program: Callable, tmp_path: Path
-) -> None:
-    program(Detector(), save=False)
+def test_no_file_is_written_without_save_video(play: Callable, tmp_path: Path) -> None:
+    play(Detector(), save=False)
 
     assert not (tmp_path / "out.mp4").exists()
 
 
-def test_skipped_frames_longer_than_max_age_leave_no_gap(program: Callable) -> None:
-    frames = program(Detector(), "max_age: 0.1, skip_frame: 4")
+def test_skipped_frames_longer_than_max_age_leave_no_gap(play: Callable) -> None:
+    frames = play(Detector(), "max_age: 0.1, skip_frame: 4")
 
     # detected on frames 0, 5 and 10: confirmed on frame 5 and drawn from then on
     assert sum(map(_has_a_drawing, frames)) == FRAMES - 5
@@ -343,11 +341,11 @@ def test_skipped_frames_longer_than_max_age_leave_no_gap(program: Callable) -> N
 
 @pytest.mark.parametrize("keep_lost, drawn", [(0.0, 3), (0.1, 6), (1.0, 11)])
 def test_the_box_of_a_lost_object_is_drawn_for_keep_lost_seconds(
-    program: Callable, keep_lost: float, drawn: int
+    play: Callable, keep_lost: float, drawn: int
 ) -> None:
     first_four = Detector(lambda number: [CAR] if number < 4 else [])
 
-    frames = program(first_four, f"keep_lost: {keep_lost}")
+    frames = play(first_four, f"keep_lost: {keep_lost}")
 
     assert sum(map(_has_a_drawing, frames)) == drawn
 
@@ -357,21 +355,21 @@ def test_the_box_of_a_lost_object_is_drawn_for_keep_lost_seconds(
     [("", 10), ("min_hits: 4", 8), ("max_age: 0.1", 9), ("iou_threshold: 0.9", 0)],
 )
 def test_the_tracker_gets_the_settings_of_the_config(
-    program: Callable, setting: str, drawn: int
+    play: Callable, setting: str, drawn: int
 ) -> None:
     def moving(number: int) -> list:
         """4 px a frame, and not found on frames 4 to 7."""
         box = [10, 10 + 4 * number, 44, 50 + 4 * number]
         return [] if 4 <= number < 8 else [box]
 
-    frames = program(Detector(moving), setting)
+    frames = play(Detector(moving), setting)
 
     assert sum(map(_has_a_drawing, frames)) == drawn
 
 
 @pytest.mark.parametrize("late", [None, False, True])
 def test_the_video_written_up_to_an_error_can_be_read(
-    program: Callable, tmp_path: Path, late: bool | None
+    play: Callable, tmp_path: Path, late: bool | None
 ) -> None:
     """The error of a detector, and of one that starts early: at the start or after."""
 
@@ -382,9 +380,9 @@ def test_the_video_written_up_to_an_error_can_be_read(
 
     with pytest.raises(RuntimeError, match="the model failed") as failed:
         if late is None:
-            program(Detector(stops_at_frame_5))
+            play(Detector(stops_at_frame_5))
         else:
-            program(Early(stops_at_frame_5, late))
+            play(Early(stops_at_frame_5, late))
 
     # the traceback keeps the frames of `run` alive, so only its blocks close the file
     assert failed.traceback
@@ -413,9 +411,9 @@ def _stub_engine(
             boxes = np.array([[[0, 0, 10, 10], [20, 20, 30, 30]]], np.float32)
             return boxes, np.array([[[0.3, 0.1], [0.1, 0.2]]], np.float32)
 
-    stub = types.ModuleType("detection.trt_engine")
+    stub = types.ModuleType("motkit.detection.trt_engine")
     stub.TrtEngine = Engine
-    monkeypatch.setitem(sys.modules, "detection.trt_engine", stub)
+    monkeypatch.setitem(sys.modules, "motkit.detection.trt_engine", stub)
     return asked
 
 
@@ -436,7 +434,7 @@ def test_the_detector_section_makes_the_detector(
 ) -> None:
     asked = _stub_engine(monkeypatch, (1, 3, 32, 64), 2)
 
-    detector = inference.load_detector(_detector_section(tmp_path))
+    detector = program.load_detector(_detector_section(tmp_path))
 
     assert asked == ["model.engine"]
     assert detector.class_names == ("bus", "car")
@@ -449,13 +447,13 @@ def test_a_model_trained_with_pillow_prepares_its_input_on_the_gpu(
 ) -> None:
     _stub_engine(monkeypatch, (1, 3, 32, 64), 2)
     made = []
-    stub = types.ModuleType("detection.cuda_detector")
+    stub = types.ModuleType("motkit.detection.cuda_detector")
     stub.CudaDetector = lambda *arguments: made.append(arguments) or "on the GPU"
-    monkeypatch.setitem(sys.modules, "detection.cuda_detector", stub)
+    monkeypatch.setitem(sys.modules, "motkit.detection.cuda_detector", stub)
 
     section = _detector_section(tmp_path, resampling="pil")
 
-    assert inference.load_detector(section) == "on the GPU"
+    assert program.load_detector(section) == "on the GPU"
     ((model, engine, score_thr),) = made
     assert (model.resampling, engine.classes, score_thr) == ("pil", 2, 0.25)
 
@@ -468,7 +466,7 @@ def test_an_engine_of_another_model_stops_the_program(
     section = _detector_section(tmp_path)
 
     with pytest.raises(SystemExit, match="model.engine takes images of shape"):
-        inference.load_detector(section)
+        program.load_detector(section)
 
 
 def test_the_command_line_names_the_config_file(
@@ -476,12 +474,12 @@ def test_the_command_line_names_the_config_file(
 ) -> None:
     """There is no input video, so the program stops before it loads the model."""
     config = _write_config(tmp_path)
-    monkeypatch.delitem(sys.modules, "detection.trt_engine", raising=False)
+    monkeypatch.delitem(sys.modules, "motkit.detection.trt_engine", raising=False)
 
     with pytest.raises(SystemExit, match="in.mp4: cannot be opened"):
-        inference.main(["--infer_cfg", config])
+        program.main(["--infer_cfg", config])
 
-    assert "detection.trt_engine" not in sys.modules
+    assert "motkit.detection.trt_engine" not in sys.modules
 
 
 def _stops_before_the_model(folder: Path, message: str, **files: str) -> None:
@@ -494,7 +492,7 @@ def _stops_before_the_model(folder: Path, message: str, **files: str) -> None:
         return Detector()
 
     with pytest.raises(SystemExit, match=message):
-        inference.run(config, load)
+        program.run(config, load)
 
     assert loaded == []
 
@@ -563,7 +561,7 @@ def test_a_model_that_does_not_load_leaves_the_old_output(tmp_path: Path) -> Non
         raise RuntimeError("no such model")
 
     with pytest.raises(RuntimeError, match="no such model"):
-        inference.run(read_config(_write_config(tmp_path)), load)
+        program.run(read_config(_write_config(tmp_path)), load)
 
     assert (tmp_path / "out.mp4").read_bytes() == b"an older video"
 
@@ -583,7 +581,7 @@ def test_the_encoder_does_not_matter_without_an_output(tmp_path: Path) -> None:
     _make_video(tmp_path / "in.mp4")
     config = _write_config(tmp_path, save=False, save_video_encoder="nvenc")
 
-    inference.run(read_config(config), lambda section: Detector())
+    program.run(read_config(config), lambda section: Detector())
 
     assert not (tmp_path / "out.mp4").exists()
 
@@ -595,7 +593,7 @@ def test_a_name_without_a_video_format_stops_the_program(tmp_path: Path) -> None
     config = read_config(_write_config(tmp_path, save_video_path=str(out)))
 
     with pytest.raises(SystemExit, match="notes.txt: cannot be written as a video"):
-        inference.run(config, lambda section: Detector())
+        program.run(config, lambda section: Detector())
 
     assert out.read_bytes() == b"notes"
 
@@ -606,7 +604,7 @@ def test_the_video_is_written_at_the_frame_rate_of_the_input(
 ) -> None:
     _make_video(tmp_path / "in.mp4", fps)
 
-    inference.run(read_config(_write_config(tmp_path)), lambda section: Detector())
+    program.run(read_config(_write_config(tmp_path)), lambda section: Detector())
 
     capture = cv2.VideoCapture(str(tmp_path / "out.mp4"))
     assert capture.get(cv2.CAP_PROP_FPS) == pytest.approx(fps)
@@ -618,13 +616,13 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 
 def test_a_run_ends_with_one_line_about_it(
-    program: Callable,
+    play: Callable,
     caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO)
 
-    program(Detector())
+    play(Detector())
 
     (line,) = [record.getMessage() for record in caplog.records]
     assert line.startswith(f"frames: {FRAMES}; ")
@@ -634,11 +632,11 @@ def test_a_run_ends_with_one_line_about_it(
 
 
 def test_dropped_detections_are_warned_about(
-    program: Callable, caplog: pytest.LogCaptureFixture
+    play: Callable, caplog: pytest.LogCaptureFixture
 ) -> None:
     broken = [float("nan")] * 4
 
-    program(Detector(lambda number: [CAR, broken] if number in (3, 4) else [CAR]))
+    play(Detector(lambda number: [CAR, broken] if number in (3, 4) else [CAR]))
 
     (warning,) = _warnings(caplog)
     assert warning.startswith("dropped detections: 2 ")
@@ -657,7 +655,7 @@ def test_a_video_that_ends_too_early_is_warned_about(
     source.write_bytes(source.read_bytes()[: source.stat().st_size // 2])
     config = _write_config(tmp_path, save=False, input_video=str(source))
 
-    inference.run(read_config(config), lambda section: Detector(lambda number: []))
+    program.run(read_config(config), lambda section: Detector(lambda number: []))
 
     (warning,) = _warnings(caplog)
     assert f"of the {FRAMES} frames" in warning
@@ -666,6 +664,6 @@ def test_a_video_that_ends_too_early_is_warned_about(
 def test_a_video_without_a_frame_is_warned_about(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    inference.report(frames=0, expected=0, seconds=0.0, dropped=0)
+    program.report(frames=0, expected=0, seconds=0.0, dropped=0)
 
     assert _warnings(caplog) == ["no frame could be read"]

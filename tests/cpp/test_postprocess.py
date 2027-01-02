@@ -6,13 +6,13 @@ import subprocess
 import numpy as np
 import pytest
 
-from detection.detector import Engine
-from detection.model import read_model
-from detection.postprocess import Selection, postprocess
-from detection.preprocess import Scale, preprocess
+from motkit.detection.detector import Engine
+from motkit.detection.model import read_model
+from motkit.detection.postprocess import Selection, postprocess
+from motkit.detection.preprocess import Scale, preprocess
+from motkit.tracking import Detections
 from tests.cpp.tools import run_tool, tool
 from tests.golden.model import harness
-from tracking import Detections
 
 SCALE = Scale(x=640 / 1920, y=640 / 1080)  # neither is a float32
 

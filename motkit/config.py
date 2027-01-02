@@ -5,8 +5,8 @@ from typing import Any, NamedTuple
 import numpy as np
 import yaml
 
-from config_checks import Rule, Rules, check_keys, check_mapping, check_values
-from tracking import TrackerConfig
+from motkit.config_checks import Rule, Rules, check_keys, check_mapping, check_values
+from motkit.tracking import TrackerConfig
 
 KEEP_LOST = 0.1  # seconds for which a lost box is drawn, if the config does not say
 SECONDS = "a number of seconds, 0 or more"

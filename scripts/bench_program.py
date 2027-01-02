@@ -13,7 +13,7 @@ wait that the program does not make. "detect" is the time that the program spend
 the detections of a frame: preparing, submitting, waiting and the outputs into
 detections.
 
-For a model whose input the program makes on the GPU (`detection.cuda_detector`),
+For a model whose input the program makes on the GPU (`motkit.detection.cuda_detector`),
 preparing is what the host does for it: it copies the picture into pinned memory and
 queues the copy to the GPU and the kernel. The events then split the work of the stream
 into the copy, the kernel, the model and the copy back. With `--compare-cpu` every case
@@ -82,13 +82,13 @@ import cv2
 import numpy as np
 import yaml
 
-import inference
-from detection import detector as detector_module
-from drawing import draw_tracks
+from motkit import program
+from motkit.detection import detector as detector_module
+from motkit.drawing import draw_tracks
+from motkit.tracking import Tracker
+from motkit.video import Frame, Output, Video, open_output, open_video
 from scripts import usage
 from scripts.bench_detector import BUSY_MIB, gpu_state
-from tracking import Tracker
-from video import Frame, Output, Video, open_output, open_video
 
 ROOT = Path(__file__).resolve().parents[1]
 # of a frame, in the order they run; the first and the last in threads of their own
@@ -160,7 +160,7 @@ class CudaMarks:
     def __init__(self) -> None:
         from cuda.bindings import runtime as cuda  # needs a GPU
 
-        from detection.cuda_status import checked
+        from motkit.detection.cuda_status import checked
 
         self._cuda, self._checked = cuda, checked
         self._events = [checked(cuda.cudaEventCreate()) for _ in range(5)]
@@ -428,7 +428,7 @@ def instrumented(recorder: Recorder, real_time: bool = False) -> Iterator[None]:
     With `real_time` every frame is held back until it is due. The engine is not
     wrapped here: see `timed_engine`.
     """
-    load = inference.load_detector
+    load = program.load_detector
     opened_writer = cv2.VideoWriter
 
     class Writer(_TimedWriter):
@@ -458,14 +458,14 @@ def instrumented(recorder: Recorder, real_time: bool = False) -> Iterator[None]:
         update = recorder.timed("tracker", Tracker.update)
 
     changes = [
-        (inference, "open_video", timed_video),
+        (program, "open_video", timed_video),
         (cv2, "VideoWriter", Writer),
         (Video, "frames", frames_timer(recorder, real_time)),
         (Output, "write", recorder.timed("write", Output.write)),
-        (inference, "open_output", timed_output),
-        (inference, "draw_tracks", timed_draw),
-        (inference, "load_detector", recorder.timed("load", load)),
-        (inference, "Tracker", TimedTracker),
+        (program, "open_output", timed_output),
+        (program, "draw_tracks", timed_draw),
+        (program, "load_detector", recorder.timed("load", load)),
+        (program, "Tracker", TimedTracker),
     ]
     for name in ("preprocess", "postprocess"):
         function = recorder.timed(name, getattr(detector_module, name))
@@ -480,7 +480,7 @@ def run_program(
     """Run the program on a config file and return what was noted."""
     with instrumented(recorder, real_time):
         start = time.perf_counter()
-        inference.main(["--infer_cfg", config])
+        program.main(["--infer_cfg", config])
         end = time.perf_counter()
     return {
         "run": [start, end],
@@ -504,7 +504,7 @@ def child(arguments: Sequence[str]) -> None:
     options = parser.parse_args(arguments)
     recorder = Recorder()
     start = time.perf_counter()
-    from detection import cuda_detector, cuda_preprocess, resample, trt_engine
+    from motkit.detection import cuda_detector, cuda_preprocess, resample, trt_engine
 
     imported = time.perf_counter() - start
     make_marks = None if options.no_events else functools.cache(CudaMarks)
@@ -519,7 +519,7 @@ def child(arguments: Sequence[str]) -> None:
     if options.cpu_preprocess:  # the program chooses the CPU then
         resample.runs_on_gpu = lambda model: False
     if options.no_overlap:  # a frame is then asked for as soon as it is started
-        inference.look_ahead = iter  # type: ignore[assignment]
+        program.look_ahead = iter  # type: ignore[assignment]
     record = run_program(options.config, recorder, options.real_time)
     options.record.write_text(json.dumps({**record, "import_s": imported}))
 

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-import inference
+from motkit import program
 from scripts import bench_program
 from tests.cpp.test_program import (
     FRAMES,
@@ -77,7 +77,7 @@ def test_the_tracks_are_counted_as_in_python(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _make_video(tmp_path / "in.mp4", Source())
-    monkeypatch.setattr(inference, "load_detector", lambda section: Detector())
+    monkeypatch.setattr(program, "load_detector", lambda section: Detector())
     config = _write_config(tmp_path, str(tmp_path / "python.mp4"))
     python = bench_program.run_program(config, bench_program.Recorder())
 

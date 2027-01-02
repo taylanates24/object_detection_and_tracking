@@ -5,7 +5,7 @@ import onnxruntime
 
 
 class OnnxEngine:
-    """An `Engine` of `detection.detector` for an ONNX file."""
+    """An `Engine` of `motkit.detection.detector` for an ONNX file."""
 
     def __init__(self, path: str) -> None:
         self._session = onnxruntime.InferenceSession(

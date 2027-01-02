@@ -9,9 +9,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from detection.preprocess import Scale
-from tracking import Detections
-from tracking.matching import iou
+from motkit.detection.preprocess import Scale
+from motkit.tracking import Detections
+from motkit.tracking.matching import iou
 
 
 class Selection(NamedTuple):

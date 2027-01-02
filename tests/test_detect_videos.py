@@ -17,7 +17,7 @@ from evaluation.detection_files import (
     write_meta,
     write_video,
 )
-from tracking import Detections
+from motkit.tracking import Detections
 
 VIDEOS = ("a", "b")
 

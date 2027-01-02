@@ -15,15 +15,13 @@ import numpy as np
 import pytest
 import yaml
 
-import detection
-import inference
-import video
-from config import read_config
-from detection import cuda_detector, resample
-from detection.cuda_detector import CudaDetector
-from detection.detector import ModelDetector
-from detection.model import ModelSpec
-from detection.preprocess import Scale, preprocess
+from motkit import detection, program, video
+from motkit.config import read_config
+from motkit.detection import cuda_detector, resample
+from motkit.detection.cuda_detector import CudaDetector
+from motkit.detection.detector import ModelDetector
+from motkit.detection.model import ModelSpec
+from motkit.detection.preprocess import Scale, preprocess
 from scripts import bench_program, usage
 
 MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, 0.65, "cv2")
@@ -144,9 +142,9 @@ FROM_GRAPH = ["mark", "launch", "mark", "wait"]
 def _cuda_modules(monkeypatch: pytest.MonkeyPatch, **modules: Any) -> None:
     """Stand in for modules of `detection` that need a GPU."""
     for name, contents in modules.items():
-        stub = types.ModuleType(f"detection.{name}")
+        stub = types.ModuleType(f"motkit.detection.{name}")
         vars(stub).update(contents)
-        monkeypatch.setitem(sys.modules, f"detection.{name}", stub)
+        monkeypatch.setitem(sys.modules, f"motkit.detection.{name}", stub)
         monkeypatch.setattr(detection, name, stub, raising=False)
 
 
@@ -181,7 +179,7 @@ def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         recorder = bench_program.Recorder()
         engine = bench_program.timed_engine(Engine, recorder, lambda: marks)
         monkeypatch.setattr(
-            inference,
+            program,
             "load_detector",
             lambda section: ModelDetector(MODEL, engine("m"), section.score_thr),
         )
@@ -219,7 +217,7 @@ def test_an_input_made_on_the_gpu_is_in_the_same_stages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph: bool, overlap: bool
 ) -> None:
     if not overlap:
-        monkeypatch.setattr(inference, "look_ahead", iter)
+        monkeypatch.setattr(program, "look_ahead", iter)
     _make_video(tmp_path / "in.mp4")
     recorder = bench_program.Recorder()
     marks = Marks()
@@ -234,7 +232,7 @@ def test_an_input_made_on_the_gpu_is_in_the_same_stages(
         cuda_graph={"CudaGraph": Graph},
     )
     monkeypatch.setattr(
-        inference,
+        program,
         "load_detector",
         lambda section: detector(PILLOW_MODEL, engine("m"), section.score_thr),
     )
@@ -303,7 +301,7 @@ def test_a_turn_runs_the_program_with_its_input_on_the_gpu_or_the_cpu(
     )
     monkeypatch.setattr(resample, "runs_on_gpu", resample.runs_on_gpu)
     monkeypatch.setattr(cuda_detector, "CudaDetector", CudaDetector)  # put back
-    monkeypatch.setattr(inference, "look_ahead", inference.look_ahead)
+    monkeypatch.setattr(program, "look_ahead", program.look_ahead)
     done.clear()
 
     bench_program.child(
@@ -326,24 +324,24 @@ def test_the_measured_program_writes_what_the_program_writes(
 ) -> None:
     measured()
     config = read_config(_config(tmp_path, "plain.mp4"))
-    inference.run(config, lambda section: ModelDetector(MODEL, Engine(), 0.4))
+    program.run(config, lambda section: ModelDetector(MODEL, Engine(), 0.4))
 
     plain, timed = str(tmp_path / "plain.mp4"), str(tmp_path / "measured.mp4")
     assert bench_program.same_videos(plain, timed)
 
 
 def test_the_program_is_as_it_was_after_a_measurement(measured: Any) -> None:
-    tracker, draw = inference.Tracker, inference.draw_tracks
+    tracker, draw = program.Tracker, program.draw_tracks
     methods = video.Video.frames, video.Output.write
     writer = cv2.VideoWriter
 
     measured()
 
-    assert inference.open_video is video.open_video
-    assert inference.open_output is video.open_output
+    assert program.open_video is video.open_video
+    assert program.open_output is video.open_output
     assert (video.Video.frames, video.Output.write) == methods
     assert cv2.VideoWriter is writer
-    assert inference.Tracker is tracker and inference.draw_tracks is draw
+    assert program.Tracker is tracker and program.draw_tracks is draw
 
 
 def test_videos_that_differ_are_not_the_same(tmp_path: Path) -> None:
@@ -809,7 +807,7 @@ def test_an_input_made_on_the_gpu_is_timed_on_the_stream_of_the_engine(
 ) -> None:
     pytest.importorskip("tensorrt")
     pytest.importorskip("onnxruntime")
-    from detection import cuda_preprocess
+    from motkit.detection import cuda_preprocess
     from tests import test_trt_engine as trt  # builds a small model and its engine
 
     path = str(tmp_path / "small.engine")

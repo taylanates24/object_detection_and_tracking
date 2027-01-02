@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from detection.detector import ModelDetector
+from motkit.detection.detector import ModelDetector
 from tests.golden.model import harness
 from tests.golden.model.compare import compare
 from tests.golden.model.records import PICTURES_CSV, SEQUENCE_CSV, read_record

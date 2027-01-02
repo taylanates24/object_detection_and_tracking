@@ -3,7 +3,7 @@
 The model is not in the repository: `SORT_GOLDEN_MODEL` names the downloaded file,
 and `tests/golden/data/model/` holds its address and its checksum. The pictures of
 that folder are run one by one. The sequence is a window that moves over one of
-them, run through `inference.process_frame` as the program runs a video.
+them, run through `program.process_frame` as the program runs a video.
 """
 
 import hashlib
@@ -13,12 +13,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-import inference
-from detection.detector import ModelDetector
-from detection.model import read_model
+from motkit import program
+from motkit.detection.detector import ModelDetector
+from motkit.detection.model import read_model
+from motkit.tracking import Tracker
 from tests.golden.model.compare import Boxes, Record
 from tests.golden.model.records import DATA_DIR
-from tracking import Tracker
 
 MODEL_VARIABLE = "SORT_GOLDEN_MODEL"
 MODEL_FILE = Path(__file__).parents[3] / "models" / "dfine_s.yaml"
@@ -63,7 +63,7 @@ def load_detector(path: str, score_thr: float = SCORE_THR) -> ModelDetector:
     return ModelDetector(read_model(str(MODEL_FILE)), OnnxEngine(path), score_thr)
 
 
-def record_picture(detector: inference.Detector, name: str) -> Boxes:
+def record_picture(detector: program.Detector, name: str) -> Boxes:
     found = detector.detect(read_picture(name))
     ids = np.zeros(len(found.labels), dtype=int)
     return Boxes(ids, found.labels, found.scores, found.boxes)
@@ -81,7 +81,7 @@ def frames() -> Iterator[np.ndarray]:
         yield frame
 
 
-def record_frames(detector: inference.Detector) -> Record:
+def record_frames(detector: program.Detector) -> Record:
     """Return the detections of every frame of the sequence."""
     record = {}
     for number, frame in enumerate(frames()):
@@ -93,12 +93,12 @@ def record_frames(detector: inference.Detector) -> Record:
     return record
 
 
-def record_sequence(detector: inference.Detector) -> Record:
+def record_sequence(detector: program.Detector) -> Record:
     """Return the tracks that the program would show, frame by frame."""
     tracker = Tracker()
     record = {}
     for number, frame in enumerate(frames()):
-        tracks = inference.process_frame(frame, detector, tracker, 1 / FPS).visible()
+        tracks = program.process_frame(frame, detector, tracker, 1 / FPS).visible()
         record[f"frame_{number:02d}"] = Boxes(
             tracks.ids, tracks.labels, tracks.scores, tracks.boxes
         )

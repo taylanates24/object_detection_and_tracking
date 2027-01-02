@@ -1,9 +1,9 @@
-"""`drawing.py`: the boxes and texts of the tracks."""
+"""`motkit/drawing.py`: the boxes and texts of the tracks."""
 
 import numpy as np
 
-from drawing import COLORS, caption, draw_box, draw_tracks
-from tracking import Detections, Tracker, Tracks
+from motkit.drawing import COLORS, caption, draw_box, draw_tracks
+from motkit.tracking import Detections, Tracker, Tracks
 
 COLOR = (1, 2, 3)
 

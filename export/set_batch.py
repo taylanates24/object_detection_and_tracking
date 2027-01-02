@@ -15,7 +15,9 @@ import numpy as np
 import onnx
 import onnxruntime
 
-INPUT = "images"  # the tensors of a detector, as detection/trt_engine.py names them
+INPUT = (
+    "images"  # the tensors of a detector, as motkit/detection/trt_engine.py names them
+)
 OUTPUTS = ("boxes", "scores")
 
 

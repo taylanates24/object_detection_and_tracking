@@ -1,4 +1,4 @@
-"""`detection/trt_engine.py` and `export/build_engine.py`, on an NVIDIA GPU.
+"""`motkit/detection/trt_engine.py` and `export/build_engine.py`, on an NVIDIA GPU.
 
 python -m pytest -m gpu -rs
 
@@ -32,13 +32,13 @@ pytest.importorskip("onnxruntime")
 from cuda.bindings import runtime as cuda  # noqa: E402
 from onnx import TensorProto, helper, numpy_helper, save  # noqa: E402
 
-from detection.model import ModelSpec, read_model  # noqa: E402
-from detection.postprocess import Selection, postprocess  # noqa: E402
-from detection.preprocess import preprocess  # noqa: E402
-from detection.trt_engine import TrtEngine  # noqa: E402
 from export import build_engine  # noqa: E402
 from export.onnx_engine import OnnxEngine  # noqa: E402
-from tracking.matching import match  # noqa: E402
+from motkit.detection.model import ModelSpec, read_model  # noqa: E402
+from motkit.detection.postprocess import Selection, postprocess  # noqa: E402
+from motkit.detection.preprocess import preprocess  # noqa: E402
+from motkit.detection.trt_engine import TrtEngine  # noqa: E402
+from motkit.tracking.matching import match  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 

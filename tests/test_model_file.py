@@ -1,12 +1,12 @@
-"""`detection/model.py`: the definition file of a model."""
+"""`motkit/detection/model.py`: the definition file of a model."""
 
 from pathlib import Path
 
 import pytest
 import yaml
 
-from detection.model import ModelSpec, read_model
 from evaluation.runner import ROOT
+from motkit.detection.model import ModelSpec, read_model
 
 WIDE = {
     "classes": ["car", "bus"],

@@ -73,7 +73,7 @@ foreach(tool assign detector_steps postprocess read_config resize_on_cpu track
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
-# It compiles detection/resize.cu, the kernel itself.
+# It compiles motkit/detection/resize.cu, the kernel itself.
 target_include_directories(resize_on_cpu PRIVATE ${PROJECT_SOURCE_DIR}/..)
 
 if(SORT_VIDEO)

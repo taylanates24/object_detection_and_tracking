@@ -1,5 +1,5 @@
-// The numbers with which detection/resize.cu repeats the bilinear resize of Pillow,
-// as in detection/resample.py, which explains them.
+// The numbers with which motkit/detection/resize.cu repeats the bilinear resize of
+// Pillow, as in motkit/detection/resample.py, which explains them.
 #pragma once
 
 #include <vector>

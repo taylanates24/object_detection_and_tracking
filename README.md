@@ -42,10 +42,10 @@ The last command runs the tracker on the synthetic scenes and prints HOTA, IDF1 
 
 ### The tracker on its own
 
-`tracking.Tracker` takes the detections of one frame at a time. Boxes are `y1, x1, y2, x2`:
+`motkit.tracking.Tracker` takes the detections of one frame at a time. Boxes are `y1, x1, y2, x2`:
 
 ```python
-from tracking import Detections, Tracker
+from motkit.tracking import Detections, Tracker
 
 tracker = Tracker()
 tracks = tracker.update(Detections(boxes, scores, labels), dt=1 / fps)
@@ -56,14 +56,14 @@ shown = tracks.visible(keep_lost=0.1)  # shown.ids, shown.boxes, shown.labels
 
 ### With your own detector
 
-A detector is anything with the names of its classes and a `detect` method, the `Detector` protocol of `inference.py`. `run` calls the function you give it with the `detector` section of the config file, once the files are checked. This example finds nothing; replace the body of `detect` with your model:
+A detector is anything with the names of its classes and a `detect` method, the `Detector` protocol of `motkit/program.py`. `run` calls the function you give it with the `detector` section of the config file, once the files are checked. This example finds nothing; replace the body of `detect` with your model:
 
 ```python
 import numpy as np
 
-from config import read_config
-from inference import run
-from tracking import Detections
+from motkit.config import read_config
+from motkit.program import run
+from motkit.tracking import Detections
 
 
 class MyDetector:
@@ -151,7 +151,7 @@ The weights of both models were trained with code whose licence does not allow c
 
 ### The detector of an exported model
 
-`detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file: `models/yolox_x.yaml` for YOLOX, `models/dfine_s_1280x736.yaml` and `models/dfine_s.yaml` for D-FINE. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
+`motkit.detection.detector.ModelDetector` is the detector for such a model: it prepares the image, runs the model and turns the outputs into detections. What a model takes and gives is written in a file: `models/yolox_x.yaml` for YOLOX, `models/dfine_s_1280x736.yaml` and `models/dfine_s.yaml` for D-FINE. It also names the library whose bilinear resize the model was trained with, OpenCV or Pillow, because the two give different pixels when an image is made smaller.
 
 ### Run it with TensorRT
 
@@ -163,9 +163,9 @@ python -m export.build_engine --input model.onnx --output model.engine
 ```
 
 ```python
-from detection.detector import ModelDetector
-from detection.model import read_model
-from detection.trt_engine import TrtEngine
+from motkit.detection.detector import ModelDetector
+from motkit.detection.model import read_model
+from motkit.detection.trt_engine import TrtEngine
 
 model = read_model("models/yolox_x.yaml")
 detector = ModelDetector(model, TrtEngine("model.engine"), score_thr=0.4)
@@ -175,7 +175,7 @@ An engine runs only with the version of TensorRT that built it and on the kind o
 
 ### Input prepared on the GPU
 
-For a model whose file says `resampling: pil` and `resize: stretch`, as both files of D-FINE, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
+For a model whose file says `resampling: pil` and `resize: stretch`, as both files of D-FINE, the program copies the picture to the GPU as it is and resizes it there, on the stream of the engine. The input is the one that the CPU makes, bit by bit: the kernel in `motkit/detection/resize.cu` repeats the integer sums of the resize of Pillow 13.0.0, and `tests/test_cuda_preprocess.py` compares the two. So the detections and the output video are the same as with the input made on the CPU. There is nothing to set.
 
 From the second picture of a size on, the copy to the GPU, the resize, the engine and the copy of its outputs back are one [CUDA graph](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html), which the program launches in one call; a picture of another size is run step by step, and the graph is captured again if the next one has its size. If the work cannot be captured, the program says so once and queues it step by step, with the same outputs.
 
@@ -228,7 +228,7 @@ Measured on an RTX 4080 and an i9-13900K under WSL2 with TensorRT 11.5, batch 1,
 
 The papers and repositories behind this code are listed under [Credits](#credits).
 
-The detector of `inference.py` is a TensorRT engine of D-FINE-S, or of YOLOX-x with non maximum suppression on the CPU. For every frame, `tracking.Tracker`:
+The detector of `inference.py` is a TensorRT engine of D-FINE-S, or of YOLOX-x with non maximum suppression on the CPU. For every frame, `motkit.tracking.Tracker`:
 
 1. predicts where every track is now, with a constant velocity Kalman filter;
 2. matches the detections with the predicted boxes by intersection over union (IoU), with the Hungarian algorithm; a pair below `iou_threshold` is not a match;
@@ -267,7 +267,7 @@ The tracker was designed and written for this project. "First version" is the co
 
 Every pull request and every push to `main` runs lint, format, type and test checks ([workflow](.github/workflows/ci.yml)). A pull request may change the golden files in `tests/golden/data` only if its title is a `fix`, `feat` or `test` one. A [closed pull request](https://github.com/taylanates24/object_detection_and_tracking/pull/14) shows each check failing on purpose. The tests that need PyTorch run in a second job, `export`.
 
-The coverage badge is not a measured value. It is the minimum that CI enforces for the tracker core (`tracking/`), the detector (`detection/`) and the program: `config.py`, `config_checks.py`, `drawing.py`, `inference.py`, `video.py` and `video_threads.py`.
+The coverage badge is not a measured value. It is the minimum that CI enforces for the package, `motkit/`: the tracker core, the detector and the program. The files that need a CUDA device are left out.
 
 The title rule of the golden files also covers the accuracy baseline, `evaluation/baseline.json`.
 
@@ -284,7 +284,7 @@ The tests of the TensorRT engine need a GPU, so CI does not run them. With `requ
 
 ### The C++ version
 
-A C++ version of the program is in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec; as in `inference.py`, one frame at most waits between each of them and the program, more only before the program with an engine of a batch. It gives the same numbers as the Python code, to the last bit, and on the same detections its `mp4v` output is the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow.
+A C++ version of the program is in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec; as in `inference.py`, one frame at most waits between each of them and the program, more only before the program with an engine of a batch. It gives the same numbers as the Python code, to the last bit, and on the same detections its `mp4v` output is the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `motkit/detection/resize.cu`, for the CPU and compares its result with Pillow.
 
 With `save_video_encoder: nvenc` in the config file, which may be left out otherwise, the C++ program writes H.264 with NVENC, the video encoder of NVIDIA GPUs, at half a bit per pixel and frame and with preset p4. The encoder gets the pixels that `mp4v` gets, converted with BT.601, and the file says so. It needs an NVIDIA GPU with NVENC and a driver of version 610 or newer, but no CUDA toolkit; without them the program stops with a message and does not fall back to `mp4v`. The Python program writes no such file, so `tests/cpp/test_nvenc.py`, which needs a GPU, compares the frames instead.
 
@@ -346,17 +346,19 @@ With `--cpp cpp/build/gpu/inference` every case also takes turns with the C++ pr
 ## Project structure
 
 ```
-tracking/              the tracker: Kalman filter, matching, the life of the tracks
-detection/             the detector for exported models
+motkit/                the package
+  tracking/            the tracker: Kalman filter, matching, the life of the tracks
+  detection/           the detector for exported models
+  program.py           the program: detect, track and draw frame by frame
+  config.py, video.py, drawing.py    its config file, its video files and its drawing
+  video_threads.py     the threads that decode and encode
+  config_checks.py     the checks of the keys and values of a YAML file
+inference.py           runs the program
 export/                the YOLOX network, its export to ONNX, the D-FINE graph change, the FP16 copy and the engine build
 models/                what each model takes and gives
 cpp/                   the C++ version of the program
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
-inference.py           the program: detect, track and draw frame by frame
-config.py, video.py, drawing.py    its config file, its video files and its drawing
-video_threads.py       the threads that decode and encode
-config_checks.py       the checks of the keys and values of a YAML file
 inference.yaml         settings of the tracker, the detector and the video
 scripts/               speed measurement of the tracker part, of the engines and of the program
 docs/                  the measured state of the first version
@@ -401,7 +403,7 @@ Papers:
 
 Repositories:
 
-The first version of this project (`v0-legacy`) adapted code from these repositories. The tracker in `tracking/` was designed and written for this project from the papers above.
+The first version of this project (`v0-legacy`) adapted code from these repositories. The tracker in `motkit/tracking/` was designed and written for this project from the papers above.
 
 1) [kcg2015/Vehicle-Detection-and-Tracking](https://github.com/kcg2015/Vehicle-Detection-and-Tracking): parts of the tracking code of the first version (`tracker.py`, `process.py` and the `process_frame` function in `inference.py`) were adapted from this repository.
 

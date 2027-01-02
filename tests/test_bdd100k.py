@@ -21,7 +21,7 @@ from evaluation.bdd100k import (
 )
 from evaluation.bootstrap import paired_difference, scores
 from evaluation.detection_files import write_meta, write_video
-from tracking import Detections
+from motkit.tracking import Detections
 
 ROOT = Path(__file__).resolve().parents[1]
 CAR, TRUCK = CLASSES.index("car"), CLASSES.index("truck")
@@ -333,9 +333,7 @@ def test_another_tree_is_measured_with_its_own_settings(
     labels: Path, tmp_path: Path
 ) -> None:
     tree = tmp_path / "tree"
-    shutil.copytree(ROOT / "tracking", tree / "tracking")
-    for source in ROOT.glob("*.py"):
-        shutil.copy(source, tree)
+    shutil.copytree(ROOT / "motkit", tree / "motkit")
     config = yaml.safe_load((ROOT / "inference.yaml").read_text())
     config["tracker"]["max_age"] = 7
     (tree / "inference.yaml").write_text(yaml.safe_dump(config))

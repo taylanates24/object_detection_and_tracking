@@ -1,4 +1,4 @@
-// Which detection belongs to which track, as in tracking/matching.py.
+// Which detection belongs to which track, as in motkit/tracking/matching.py.
 #pragma once
 
 #include <vector>

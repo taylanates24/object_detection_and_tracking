@@ -1,9 +1,9 @@
-"""Overlap and one to one matching of `tracking.matching`."""
+"""Overlap and one to one matching of `motkit.tracking.matching`."""
 
 import numpy as np
 import pytest
 
-from tracking.matching import iou, match
+from motkit.tracking.matching import iou, match
 
 
 def _boxes(*boxes: list[float]) -> np.ndarray:
