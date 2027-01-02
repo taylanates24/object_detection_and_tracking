@@ -25,9 +25,9 @@ import cv2
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
-from detection.detector import Engine, ModelDetector
-from detection.model import read_model
-from inference import Detector
+from motkit.detection.detector import Engine, ModelDetector
+from motkit.detection.model import read_model
+from motkit.program import Detector
 
 log = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ def load_engine(onnx: str | None, engine: str | None) -> Engine:
         from export.onnx_engine import OnnxEngine
 
         return OnnxEngine(onnx)
-    from detection.trt_engine import TrtEngine
+    from motkit.detection.trt_engine import TrtEngine
 
     assert engine is not None  # the command takes one of the two
     return TrtEngine(engine)

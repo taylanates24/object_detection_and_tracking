@@ -25,14 +25,14 @@ pytest.importorskip("onnxruntime")
 
 from onnx import TensorProto, helper, numpy_helper, save  # noqa: E402
 
-import inference  # noqa: E402
-from config import read_config  # noqa: E402
-from detection.cuda_detector import CudaDetector  # noqa: E402
-from detection.model import ModelSpec, read_model  # noqa: E402
-from detection.postprocess import Selection, postprocess  # noqa: E402
-from detection.preprocess import Scale, preprocess  # noqa: E402
-from detection.trt_engine import TrtEngine  # noqa: E402
 from export import build_engine, set_batch  # noqa: E402
+from motkit import program  # noqa: E402
+from motkit.config import read_config  # noqa: E402
+from motkit.detection.cuda_detector import CudaDetector  # noqa: E402
+from motkit.detection.model import ModelSpec, read_model  # noqa: E402
+from motkit.detection.postprocess import Selection, postprocess  # noqa: E402
+from motkit.detection.preprocess import Scale, preprocess  # noqa: E402
+from motkit.detection.trt_engine import TrtEngine  # noqa: E402
 from tests.cpp.tools import gpu_tool  # noqa: E402
 from tests.golden.model import harness  # noqa: E402
 from tests.golden.model.compare import Boxes, same_objects  # noqa: E402
@@ -406,9 +406,9 @@ def test_the_program_writes_the_video_of_the_python_program(
         writer.write(frame)
     writer.release()
     caplog.set_level(logging.INFO)
-    inference.run(
+    program.run(
         read_config(_config(tmp_path, trained, "python.mp4", tracker)),
-        inference.load_detector,
+        program.load_detector,
     )
 
     config = _config(tmp_path, trained, "cpp.mp4", tracker)

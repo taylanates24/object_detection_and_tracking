@@ -18,7 +18,7 @@ from typing import Any
 
 import tensorrt as trt
 
-from detection.trt_engine import INPUT, OUTPUTS
+from motkit.detection.trt_engine import INPUT, OUTPUTS
 
 
 def _check_interface(network: Any, path: str) -> None:

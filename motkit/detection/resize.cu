@@ -1,10 +1,10 @@
 // The input of a model from pictures of one size, on the GPU: the bilinear resize of
 // Pillow, the order of the channels, the planes and the values of the pixels, as
-// detection/preprocess.py makes them on the CPU. One thread makes one pixel of one
-// picture of the input. The weights are integers, see detection/resample.py, so the sums are the
-// same in any order and no rounding of the GPU takes part.
+// motkit/detection/preprocess.py makes them on the CPU. One thread makes one pixel of one
+// picture of the input. The weights are integers, see motkit/detection/resample.py, so
+// the sums are the same in any order and no rounding of the GPU takes part.
 //
-// detection/cuda_preprocess.py compiles this with NVRTC and defines PRECISION_BITS.
+// motkit/detection/cuda_preprocess.py compiles this with NVRTC and defines PRECISION_BITS.
 
 #define HALF (1 << (PRECISION_BITS - 1))
 #define CHANNELS 3

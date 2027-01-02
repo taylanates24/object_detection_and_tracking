@@ -10,7 +10,7 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from video_threads import ReadAhead, WriteBehind
+from motkit.video_threads import ReadAhead, WriteBehind
 
 # Frames that wait between a thread and the program, on the way in and on the way out;
 # more add latency and no speed, as a video file always fills the queues

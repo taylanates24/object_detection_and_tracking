@@ -1,5 +1,5 @@
 // Makes the input of a model on the GPU, from a picture in the memory of the host, as
-// detection/cuda_preprocess.py does.
+// motkit/detection/cuda_preprocess.py does.
 #pragma once
 
 #include <cuda_runtime_api.h>

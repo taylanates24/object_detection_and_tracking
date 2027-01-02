@@ -1,5 +1,5 @@
 // Follows the boxes of an object detector from frame to frame, as
-// tracking/tracker.py does, which explains it. Times are in seconds.
+// motkit/tracking/tracker.py does, which explains it. Times are in seconds.
 #pragma once
 
 #include <cstdint>

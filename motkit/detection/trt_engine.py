@@ -12,8 +12,8 @@ import numpy as np
 import tensorrt as trt
 from cuda.bindings import runtime as cuda
 
-from detection.cuda_memory import CudaMemory
-from detection.cuda_status import checked as _checked
+from motkit.detection.cuda_memory import CudaMemory
+from motkit.detection.cuda_status import checked as _checked
 
 INPUT = "images"
 OUTPUTS = ("boxes", "scores")
@@ -46,7 +46,7 @@ def _load(path: str) -> Any:
 
 
 class TrtEngine:
-    """An `Engine` of `detection.detector` for a TensorRT engine file.
+    """An `Engine` of `motkit.detection.detector` for a TensorRT engine file.
 
     The GPU memory of the input and the outputs, and the pinned host memory that the
     outputs are copied into, are reserved once, when the engine is loaded.

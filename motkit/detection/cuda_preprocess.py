@@ -1,9 +1,9 @@
 """Make the input of a model on the GPU, from a picture in the memory of the host.
 
-The input is the one that `detection.preprocess` makes, bit by bit: the kernel in
-`resize.cu` repeats the sums of Pillow with the weights of `detection.resample`, and
-the values of the pixels come from a table computed as on the CPU. The kernel is
-compiled with NVRTC when a `CudaPreprocessor` is made.
+The input is the one that `motkit.detection.preprocess` makes, bit by bit: the kernel
+in `resize.cu` repeats the sums of Pillow with the weights of
+`motkit.detection.resample`, and the values of the pixels come from a table computed as
+on the CPU. The kernel is compiled with NVRTC when a `CudaPreprocessor` is made.
 """
 
 import weakref
@@ -15,11 +15,11 @@ from cuda.bindings import runtime as cuda
 from cuda.core import Device, LaunchConfig, Program, ProgramOptions, Stream, launch
 from cuda.pathfinder import load_nvidia_dynamic_lib
 
-from detection.cuda_memory import CudaMemory
-from detection.cuda_status import checked
-from detection.model import ModelSpec
-from detection.preprocess import Scale
-from detection.resample import (
+from motkit.detection.cuda_memory import CudaMemory
+from motkit.detection.cuda_status import checked
+from motkit.detection.model import ModelSpec
+from motkit.detection.preprocess import Scale
+from motkit.detection.resample import (
     PRECISION_BITS,
     check_image,
     runs_on_gpu,
@@ -73,7 +73,7 @@ class CudaPreprocessor:
         """Compile the kernel and copy the table of the pixel values to the GPU.
 
         Args:
-            model: A model for which `detection.resample.runs_on_gpu` is true.
+            model: A model for which `motkit.detection.resample.runs_on_gpu` is true.
             stream: The `cudaStream_t` on which the work is queued. It must live as
                 long as this object.
             destination: GPU memory for the input, (1, 3, model height, model

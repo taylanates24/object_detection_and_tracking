@@ -1,6 +1,6 @@
 // Work of the GPU on a stream that is queued again in one piece, as
-// detection/cuda_graph.py does. A graph holds addresses and arguments as they were when
-// it was captured, so it is right only while those stay.
+// motkit/detection/cuda_graph.py does. A graph holds addresses and arguments as they
+// were when it was captured, so it is right only while those stay.
 #pragma once
 
 #include <cuda_runtime_api.h>

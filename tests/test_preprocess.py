@@ -1,11 +1,11 @@
-"""`detection/preprocess.py`: from an image to the input of a model."""
+"""`motkit/detection/preprocess.py`: from an image to the input of a model."""
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from detection.model import ModelSpec
-from detection.preprocess import preprocess
+from motkit.detection.model import ModelSpec
+from motkit.detection.preprocess import preprocess
 
 # 32 high, 64 wide: a swap of the two changes every result below
 MODEL = ModelSpec(("car",), 32, 64, "letterbox", 114, "bgr", 1, None, "cv2")

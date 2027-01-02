@@ -3,5 +3,5 @@
 -r requirements.txt
 tensorrt-cu13==11.5.0.63
 cuda-python==13.5.1
-# The NVRTC compiler of the kernel in detection/resize.cu
+# The NVRTC compiler of the kernel in motkit/detection/resize.cu
 nvidia-cuda-nvrtc==13.5.79

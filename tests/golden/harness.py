@@ -1,6 +1,6 @@
 """Run the tracker on synthetic detections and record what it does.
 
-Every frame goes through `inference.process_frame`, so a record also shows what that
+Every frame goes through `program.process_frame`, so a record also shows what that
 function hands to the tracker. The records are CSV lines without a header:
 
     input   frame,y1,x1,y2,x2,label,score
@@ -16,8 +16,8 @@ from typing import Any
 
 import numpy as np
 
+from motkit.tracking import Detections, Tracker, TrackerConfig, Tracks
 from tests.golden.scenes import SCENES, Detection, Scene, Settings
-from tracking import Detections, Tracker, TrackerConfig, Tracks
 
 DATA_DIR = Path(__file__).with_name("data")
 CLASS_NAMES = tuple(f"class{i}" for i in range(10))
@@ -41,9 +41,9 @@ class FakeDetector:
         return Detections(boxes.reshape(-1, 4), scores, labels)
 
 
-def import_inference() -> types.ModuleType:
-    """Import `inference`, which needs no package of a model."""
-    return importlib.import_module("inference")
+def import_program() -> types.ModuleType:
+    """Import the program, which needs no package of a model."""
+    return importlib.import_module("motkit.program")
 
 
 def _number(value: float) -> str:
@@ -77,7 +77,7 @@ def record(
 
     A scene sets `min_hits` and `skip_frame`; the rest is the default of the tracker.
     """
-    inference = import_inference()
+    program = import_program()
     detector = FakeDetector()
     tracker = make_tracker(TrackerConfig(min_hits=settings.min_hits))
     lines: list[str] = []
@@ -85,7 +85,7 @@ def record(
         detector.detections = detections
         run = frame % (settings.skip_frame + 1) == 0
         found_by = detector if run else None
-        tracks = inference.process_frame(None, found_by, tracker, 1 / FPS)
+        tracks = program.process_frame(None, found_by, tracker, 1 / FPS)
         lines.extend(_tracker_lines(frame, tracks))
     return lines
 

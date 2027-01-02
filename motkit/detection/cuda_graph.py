@@ -11,7 +11,7 @@ from typing import Any
 
 from cuda.bindings import runtime as cuda
 
-from detection.cuda_status import checked
+from motkit.detection.cuda_status import checked
 
 # what TensorRT does in its example of the capture of an engine
 CAPTURE = cuda.cudaStreamCaptureMode.cudaStreamCaptureModeGlobal

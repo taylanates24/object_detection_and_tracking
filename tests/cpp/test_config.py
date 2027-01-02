@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 import yaml
 
-from config import read_config
-from detection.model import read_model
 from evaluation.runner import ROOT
+from motkit.config import read_config
+from motkit.detection.model import read_model
 from tests.cpp.tools import tool
 
 FILE = {

@@ -4,10 +4,10 @@ from typing import Protocol
 
 import numpy as np
 
-from detection.model import ModelSpec
-from detection.postprocess import Selection, postprocess
-from detection.preprocess import Scale, preprocess
-from tracking import Detections
+from motkit.detection.model import ModelSpec
+from motkit.detection.postprocess import Selection, postprocess
+from motkit.detection.preprocess import Scale, preprocess
+from motkit.tracking import Detections
 
 Outputs = tuple[np.ndarray, np.ndarray, Scale]  # boxes, scores, scale of the image
 

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 from cuda.bindings import runtime as cuda
 
-from detection.cuda_status import checked
+from motkit.detection.cuda_status import checked
 
 
 def _free(blocks: list[tuple[Any, int]]) -> None:

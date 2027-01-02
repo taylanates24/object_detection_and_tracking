@@ -21,8 +21,8 @@ import onnx
 from modelopt.onnx.autocast import convert_to_mixed_precision
 from onnx import numpy_helper
 
-from detection.model import read_model
-from detection.preprocess import preprocess
+from motkit.detection.model import read_model
+from motkit.detection.preprocess import preprocess
 
 Shapes = dict[str, list[int]]  # of the values that are constants of the model
 

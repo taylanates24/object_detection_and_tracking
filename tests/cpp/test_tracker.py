@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
+from motkit.tracking import Detections, Tracker, TrackerConfig
+from motkit.tracking.tracker import TIME_TOLERANCE
 from tests.cpp.tools import KEEP_LOST, CppTracker
 from tests.golden import harness
 from tests.golden.scenes import SCENES
 from tests.test_tracking_properties import _traffic
-from tracking import Detections, Tracker, TrackerConfig
-from tracking.tracker import TIME_TOLERANCE
 
 Video = list[Detections | None]
 NOTHING = Detections(np.zeros((0, 4)), np.zeros(0), np.zeros(0, dtype=int))

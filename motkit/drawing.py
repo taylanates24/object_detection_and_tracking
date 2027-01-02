@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import cv2
 import numpy as np
 
-from tracking import Tracks
+from motkit.tracking import Tracks
 
 # distinct colours, as blue, green, red; the colour of a track follows its id
 COLORS = (

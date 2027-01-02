@@ -1,6 +1,6 @@
-// Runs a TensorRT engine of an exported model, as detection/trt_engine.py does. An
-// engine file holds GPU code that is run as it is, so load only the engines you built
-// yourself, with export.build_engine.
+// Runs a TensorRT engine of an exported model, as motkit/detection/trt_engine.py does.
+// An engine file holds GPU code that is run as it is, so load only the engines you
+// built yourself, with export.build_engine.
 #pragma once
 
 #include <NvInferRuntime.h>

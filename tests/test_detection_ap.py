@@ -199,9 +199,9 @@ def test_the_command_runs_the_model_on_the_images(
 
 
 def test_an_engine_file_is_run_with_tensorrt(monkeypatch: pytest.MonkeyPatch) -> None:
-    stub = types.ModuleType("detection.trt_engine")
+    stub = types.ModuleType("motkit.detection.trt_engine")
     stub.TrtEngine = lambda path: ("TensorRT", path)
-    monkeypatch.setitem(sys.modules, "detection.trt_engine", stub)
+    monkeypatch.setitem(sys.modules, "motkit.detection.trt_engine", stub)
 
     assert detection_ap.load_engine(None, "m.engine") == ("TensorRT", "m.engine")
 

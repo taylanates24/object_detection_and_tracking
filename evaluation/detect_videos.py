@@ -24,8 +24,6 @@ from typing import Any
 
 import cv2
 
-from config import DetectorConfig
-from detection.model import read_model
 from evaluation.bdd100k import check_split
 from evaluation.detection_files import (
     DATE,
@@ -36,8 +34,10 @@ from evaluation.detection_files import (
     write_meta,
     write_video,
 )
-from inference import Finder, load_detector
-from tracking import Detections
+from motkit.config import DetectorConfig
+from motkit.detection.model import read_model
+from motkit.program import Finder, load_detector
+from motkit.tracking import Detections
 
 log = logging.getLogger(__name__)
 
@@ -70,8 +70,8 @@ def load_finder(model: str, engine: str, score_thr: float) -> Finder:
     """Return the detector of the program, or the same one on the CPU for ONNX."""
     if not engine.endswith(".onnx"):
         return load_detector(DetectorConfig(model, engine, score_thr))
-    from detection.detector import ModelDetector
     from export.onnx_engine import OnnxEngine  # needs ONNX Runtime
+    from motkit.detection.detector import ModelDetector
 
     return ModelDetector(read_model(model), OnnxEngine(engine), score_thr)
 

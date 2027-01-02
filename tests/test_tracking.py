@@ -5,7 +5,7 @@ import re
 import numpy as np
 import pytest
 
-from tracking import Detections, MotionNoise, Tracker, TrackerConfig, Tracks
+from motkit.tracking import Detections, MotionNoise, Tracker, TrackerConfig, Tracks
 
 DT = 1 / 30
 

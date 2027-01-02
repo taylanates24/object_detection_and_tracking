@@ -1,5 +1,5 @@
-// Reads and checks the definition file of a detection model, as detection/model.py
-// does. The files are in models/.
+// Reads and checks the definition file of a detection model, as
+// motkit/detection/model.py does. The files are in models/.
 #pragma once
 
 #include <optional>

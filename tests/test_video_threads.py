@@ -20,9 +20,9 @@ import numpy as np
 import pytest
 
 from evaluation.runner import ROOT
+from motkit.video import AHEAD, open_output, open_video
+from motkit.video_threads import ReadAhead, WriteBehind
 from tests.time_limit import limited_time  # noqa: F401 - a fixture
-from video import AHEAD, open_output, open_video
-from video_threads import ReadAhead, WriteBehind
 
 SIZE = (128, 64)  # width, height
 FRAMES = 40  # many times what waits between the threads
@@ -329,7 +329,7 @@ def test_the_decoder_stops_when_the_video_is_left_early(source: Path) -> None:
 # Copies a video slowly and says when some frames are written.
 SLOW_COPY = """
     import sys, time
-    from video import open_output, open_video
+    from motkit.video import open_output, open_video
 
     with open_video(sys.argv[1]) as video, open_output(sys.argv[2], video) as out:
         for frame in video.frames():

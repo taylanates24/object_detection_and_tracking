@@ -33,7 +33,6 @@ from pathlib import Path
 import numpy as np
 import scipy
 
-from config import read_settings
 from evaluation.bdd100k import (
     PROFILES,
     check_split,
@@ -47,7 +46,8 @@ from evaluation.detection_files import read_video as detected
 from evaluation.metrics import Counts
 from evaluation.replay import replay
 from evaluation.runner import ROOT, in_tree, load_settings
-from tests.golden.harness import import_inference
+from motkit.config import read_settings
+from tests.golden.harness import import_program
 
 SEEDS = {"normal": 0, "hard": 1000}  # plus the position of the video in the list
 
@@ -86,7 +86,7 @@ def _measure(job: tuple, args: argparse.Namespace, settings: dict) -> dict:
     """Run one video in this process."""
     path = job[1]
     frames, inputs = _inputs(job, args, settings)
-    reported, error = replay(import_inference(), inputs, settings, args.fps)
+    reported, error = replay(import_program(), inputs, settings, args.fps)
     return _video(path.stem, frames, reported, error)
 
 

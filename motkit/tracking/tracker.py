@@ -12,9 +12,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from tracking import kalman
-from tracking.kalman import MotionNoise, States
-from tracking.matching import match
+from motkit.tracking import kalman
+from motkit.tracking.kalman import MotionNoise, States
+from motkit.tracking.matching import match
 
 TIME_TOLERANCE = 1e-6  # seconds, for the rounding of summed frame times
 

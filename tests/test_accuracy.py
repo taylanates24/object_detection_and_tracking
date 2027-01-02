@@ -2,6 +2,7 @@
 
 import copy
 import json
+import sys
 import types
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 from evaluation import update
 from evaluation.drops import differences, drops, main
 from evaluation.replay import new_session, replay
-from evaluation.runner import load_settings, measure, prepare
+from evaluation.runner import in_tree, load_settings, measure, prepare
 from evaluation.scenes import (
     SCENES,
     Noise,
@@ -21,7 +22,7 @@ from evaluation.scenes import (
     input_digest,
     truth,
 )
-from tests.golden.harness import import_inference
+from tests.golden.harness import import_program
 
 SETTINGS = {
     "iou_threshold": 0.2,
@@ -72,7 +73,7 @@ def test_the_bad_boxes_reach_the_tracker_input() -> None:
 
 
 def test_the_runner_reports_what_is_drawn() -> None:
-    session = new_session(import_inference(), {**SETTINGS, "min_hits": 3}, 30)
+    session = new_session(import_program(), {**SETTINGS, "min_hits": 3}, 30)
     for number in (0, 1):  # not detected often enough yet
         ids, boxes, labels = session.step(number, _car(100))
         assert (ids.tolist(), boxes.shape, labels.shape) == ([], (0, 4), (0,))
@@ -86,15 +87,15 @@ def test_the_box_of_a_lost_object_is_reported_for_keep_lost_seconds(
     fps: float, lost_frames: int
 ) -> None:
     frames = [_car(100)] * 2 + [NOTHING] * 5
-    reported, error = replay(import_inference(), frames, SETTINGS, fps)
+    reported, error = replay(import_program(), frames, SETTINGS, fps)
     shown = [len(ids) for ids, _, _ in reported]
     assert shown == [0, 1] + [1] * lost_frames + [0] * (5 - lost_frames)
     assert error is None
 
 
 def test_after_a_crash_nothing_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
-    inference = import_inference()
-    process_frame = inference.process_frame
+    program = import_program()
+    process_frame = program.process_frame
 
     calls: list = []
 
@@ -106,11 +107,61 @@ def test_after_a_crash_nothing_is_reported(monkeypatch: pytest.MonkeyPatch) -> N
             raise ValueError("boom")
         return process_frame(image, detector, tracker, dt)
 
-    monkeypatch.setattr(inference, "process_frame", fail_in_frame_2)
-    reported, error = replay(inference, [_car(100)] * 5, SETTINGS)
+    monkeypatch.setattr(program, "process_frame", fail_in_frame_2)
+    reported, error = replay(program, [_car(100)] * 5, SETTINGS)
     # a new track is drawn from its second frame on
     assert [len(ids) for ids, _, _ in reported] == [0, 1, 0, 0, 0]
     assert error == "ValueError in frame 2"
+
+
+OLD_TREE = {  # the program as it was before it moved into a package
+    "inference.py": """
+from tracking import Tracker
+
+
+def process_frame(image, detector, tracker, dt):
+    return tracker.update(detector.detect(image), dt)
+""",
+    "config.py": """
+from types import SimpleNamespace
+
+
+def read_settings(section, name):
+    return SimpleNamespace(
+        tracker=section["min_hits"], detects_on=lambda number: True, keep_lost=0.0
+    )
+""",
+    "tracking.py": """
+from collections import namedtuple
+
+Detections = namedtuple("Detections", "boxes scores labels")
+Shown = namedtuple("Shown", "ids boxes labels")
+
+
+class Tracker:
+    def __init__(self, min_hits):
+        self.min_hits = min_hits
+
+    def update(self, found, dt):
+        assert type(found) is Detections
+        ids = found.labels * 0 + 100 * self.min_hits
+        shown = Shown(ids, found.boxes, found.labels)
+        return type("Tracks", (), {"visible": lambda self, keep_lost: shown})()
+""",
+}
+
+
+def test_an_older_tree_runs_its_own_program_and_not_the_package(tmp_path: Path) -> None:
+    for name, text in OLD_TREE.items():
+        (tmp_path / name).write_text(text)
+    settings = {**SETTINGS, "min_hits": 7}
+
+    outputs = in_tree(
+        tmp_path, sys.executable, {"one": [_car(100)]}, settings, {"one": 30.0}
+    )
+
+    [(ids, _, labels)], error = outputs["one"]
+    assert (ids.tolist(), labels.tolist(), error) == ([700], [2], None)
 
 
 def test_detections_at_or_below_the_score_threshold_are_dropped() -> None:
@@ -330,6 +381,6 @@ def test_every_scene_has_30_frames_per_second_but_low_fps() -> None:
 def test_the_replayed_program_gets_no_detections_on_skipped_frames() -> None:
     settings = {**SETTINGS, "skip_frame": 2}
 
-    reported, _ = replay(import_inference(), [_car(100)] * 6, settings)
+    reported, _ = replay(import_program(), [_car(100)] * 6, settings)
 
     assert [len(ids) for ids, _, _ in reported] == [0, 0, 0, 1, 1, 1]

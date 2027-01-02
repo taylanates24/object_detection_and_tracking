@@ -1,4 +1,4 @@
-"""Feed detections to `inference.process_frame` and record the boxes it shows.
+"""Feed detections to `process_frame` of the program and record the boxes it shows.
 
 The output of the tracker is what it gives the user for a frame: the drawn boxes,
 each with the id and the class of its track. This includes the predicted boxes of
@@ -7,6 +7,8 @@ lost objects and excludes tracks that are no longer drawn.
 A tree whose `process_frame` takes a tracker returns the tracks, and the boxes it
 draws are the `visible` ones. The first tracker, at `v0-legacy`, draws inside
 `process_frame`, so its boxes are taken from the calls of `draw_boxes`.
+
+The program is `motkit/program.py`, and in older trees `inference.py`.
 
 Only NumPy and syntax that Python 3.8 accepts, so that a tree which needs that
 version, such as `v0-legacy`, can be run with this file as a script:
@@ -39,6 +41,12 @@ def id_source(inference: types.ModuleType) -> object:
     return itertools.count()
 
 
+def beside(program: types.ModuleType, name: str) -> types.ModuleType:
+    """Import a module of the tree that lies beside its program."""
+    package = program.__package__  # "motkit", or "" for `inference.py`
+    return importlib.import_module(f"{package}.{name}" if package else name)
+
+
 class Feed:
     """Stands in for the detector of a tree and returns the detections it was given.
 
@@ -50,22 +58,21 @@ class Feed:
     def __init__(self) -> None:
         self.detector = types.SimpleNamespace(CLASSES=self.class_names)
         self.detections: tuple = ()
+        self.pack: object = None  # `Detections` of the tree, if it has `detect`
 
     def detect_image(self, image: np.ndarray | None) -> tuple:
         boxes, labels, scores = self.detections
         return list(boxes.astype(np.float32)), labels, scores.astype(np.float32)
 
     def detect(self, image: np.ndarray | None) -> object:
-        from tracking import Detections  # of the tree that is replayed
-
         boxes, labels, scores = self.detections
-        return Detections(boxes.astype(np.float32), scores.astype(np.float32), labels)
+        return self.pack(boxes.astype(np.float32), scores.astype(np.float32), labels)
 
 
 def settings_reader(inference: types.ModuleType) -> object:
     """Return `read_settings` of a tree; later trees keep it in `config.py`."""
     reader = getattr(inference, "read_settings", None)
-    return reader or importlib.import_module("config").read_settings
+    return reader or beside(inference, "config").read_settings
 
 
 class TrackerSession:
@@ -80,6 +87,7 @@ class TrackerSession:
         self.tracker = inference.Tracker(self.settings.tracker)
         self.dt = 1 / fps
         self.feed = Feed()
+        self.feed.pack = beside(inference, "tracking").Detections
 
     def step(self, number: int, detections: tuple) -> tuple:
         """Process one frame; return the ids, boxes and classes that are shown."""
@@ -159,14 +167,19 @@ def replay(
 
 
 def load_inference(tree: Path) -> types.ModuleType:
-    """Import `inference` from a source tree, without its TensorRT detector."""
+    """Import the program of a source tree, without its TensorRT detector."""
     stub = types.ModuleType("detector")
     stub.Detector = Feed
     sys.modules["detector"] = stub
     sys.path.insert(0, str(tree))
-    module = importlib.import_module("inference")
-    if Path(module.__file__).resolve().parent != tree:
-        raise SystemExit(f"imported {module.__file__}, expected a file in {tree}")
+    program = tree / "motkit" / "program.py"
+    if program.is_file():
+        module = importlib.import_module("motkit.program")
+    else:
+        program = tree / "inference.py"
+        module = importlib.import_module("inference")
+    if Path(module.__file__).resolve() != program.resolve():
+        raise SystemExit(f"imported {module.__file__}, expected {program}")
     return module
 
 

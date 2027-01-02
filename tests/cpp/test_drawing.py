@@ -1,11 +1,11 @@
-"""The C++ drawing against `drawing.py`: the same pictures, pixel by pixel."""
+"""The C++ drawing against `motkit/drawing.py`: the same pictures, pixel by pixel."""
 
 import numpy as np
 import pytest
 
-from drawing import draw_tracks
+from motkit.drawing import draw_tracks
+from motkit.tracking import Tracks
 from tests.cpp.tools import run_tool
-from tracking import Tracks
 
 CLASSES = ("pedestrian", "rider", "car", "truck", "traffic sign")
 SIZE = (240, 320)  # height, width

@@ -25,7 +25,7 @@ import yaml
 from evaluation.metrics import Counts, Frame, count
 from evaluation.replay import replay
 from evaluation.scenes import SCENES, Scene, Truth, detections, input_digest, truth
-from tests.golden.harness import import_inference
+from tests.golden.harness import import_program
 
 ROOT = Path(__file__).resolve().parents[1]
 SCORES = ("HOTA", "DetA", "AssA", "IDF1", "MOTA")  # fractions, averaged in "mean"
@@ -64,9 +64,9 @@ def prepare(scene: Scene, score_thr: float) -> Prepared:
 
 
 def _in_this_python(scenes: dict[str, list], settings: dict) -> Outputs:
-    inference = import_inference()
+    program = import_program()
     return {
-        name: replay(inference, frames, settings, SCENES[name].fps)
+        name: replay(program, frames, settings, SCENES[name].fps)
         for name, frames in scenes.items()
     }
 

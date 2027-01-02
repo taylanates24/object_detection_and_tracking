@@ -31,11 +31,11 @@ omit = [
     "scripts/*",
     # these need a CUDA device; tests/test_trt_engine.py, tests/test_cuda_preprocess.py
     # and tests/test_cuda_graph.py
-    "detection/trt_engine.py",
-    "detection/cuda_preprocess.py",
-    "detection/cuda_memory.py",
-    "detection/cuda_graph.py",
-    "detection/cuda_status.py",
+    "motkit/detection/trt_engine.py",
+    "motkit/detection/cuda_preprocess.py",
+    "motkit/detection/cuda_memory.py",
+    "motkit/detection/cuda_graph.py",
+    "motkit/detection/cuda_status.py",
 ]
 
 # The threshold covers the tracker core, the detector and the program.
@@ -45,24 +45,16 @@ omit = [
 show_missing = true
 fail_under = 90
 include = [
-    "detection/*.py",
-    "tracking/*.py",
-    "config.py",
-    "config_checks.py",
-    "drawing.py",
     "inference.py",
-    "video.py",
-    "video_threads.py",
+    "motkit/*.py",
+    "motkit/detection/*.py",
+    "motkit/tracking/*.py",
 ]
 
 [tool.mypy]
 files = [
-    "config.py",
-    "config_checks.py",
-    "drawing.py",
     "inference.py",
-    "video.py",
-    "video_threads.py",
+    "motkit",
     "evaluation/metrics.py",
     "evaluation/bdd100k.py",
     "evaluation/bootstrap.py",
@@ -71,8 +63,6 @@ files = [
     "scripts/bench_detector.py",
     "scripts/bench_program.py",
     "scripts/usage.py",
-    "detection",
-    "tracking",
 ]
 python_version = "3.12"
 strict = true

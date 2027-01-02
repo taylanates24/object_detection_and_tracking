@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from tracking import Detections, Tracker, Tracks
+from motkit.tracking import Detections, Tracker, Tracks
 
 DT = 1 / 30
 SEEDS = range(8)

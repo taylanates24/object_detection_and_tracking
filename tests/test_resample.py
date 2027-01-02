@@ -1,4 +1,4 @@
-"""`detection/resample.py`: the numbers of the resize on the GPU, without a GPU."""
+"""`motkit/detection/resample.py`: the numbers of the resize of the GPU, without one."""
 
 from pathlib import Path
 
@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from detection.model import ModelSpec, read_model
-from detection.preprocess import preprocess
-from detection.resample import (
+from motkit.detection.model import ModelSpec, read_model
+from motkit.detection.preprocess import preprocess
+from motkit.detection.resample import (
     PRECISION_BITS,
     check_image,
     runs_on_gpu,

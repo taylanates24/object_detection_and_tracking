@@ -21,7 +21,7 @@ import onnx
 import onnxruntime
 from onnx import helper, numpy_helper
 
-from detection.model import ModelSpec, read_model
+from motkit.detection.model import ModelSpec, read_model
 
 SIZES = "orig_target_sizes"  # the input that the new model no longer has
 

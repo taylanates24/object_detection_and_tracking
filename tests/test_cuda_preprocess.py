@@ -1,4 +1,4 @@
-"""`detection/cuda_preprocess.py` against `detection/preprocess.py`, on an NVIDIA GPU.
+"""`motkit/detection/cuda_preprocess.py` against `preprocess.py`, on an NVIDIA GPU.
 
     python -m pytest -m gpu -rs
 
@@ -20,11 +20,11 @@ pytest.importorskip("tensorrt")
 from cuda.bindings import runtime as cuda  # noqa: E402
 from cuda.core import Stream, host_launch  # noqa: E402
 
-from detection import cuda_preprocess  # noqa: E402
-from detection.cuda_preprocess import CudaPreprocessor, compile_kernel  # noqa: E402
-from detection.cuda_status import checked  # noqa: E402
-from detection.model import ModelSpec, read_model  # noqa: E402
-from detection.preprocess import preprocess  # noqa: E402
+from motkit.detection import cuda_preprocess  # noqa: E402
+from motkit.detection.cuda_preprocess import CudaPreprocessor, compile_kernel  # noqa: E402
+from motkit.detection.cuda_status import checked  # noqa: E402
+from motkit.detection.model import ModelSpec, read_model  # noqa: E402
+from motkit.detection.preprocess import preprocess  # noqa: E402
 from tests.golden.model import harness  # noqa: E402
 from tests.resize_cases import SIZES, noise  # noqa: E402
 
