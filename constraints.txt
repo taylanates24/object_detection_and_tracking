@@ -28,5 +28,6 @@ python-discovery==1.9.15
 PyYAML==6.0.5
 ruff==0.17.8
 scipy==1.18.1
+setuptools==84.2.1
 typing_extensions==4.16.0
 virtualenv==21.19.0
