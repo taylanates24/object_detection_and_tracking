@@ -3,11 +3,14 @@
 #
 #   scripts/gpu_check.sh [--dry-run] [commit]
 #
-# CI has no GPU. The commit, HEAD if none is named, has to be the head of an open
-# pull request of this repository, not of a fork. Its tests run in a temporary
-# worktree, and the result is posted as the commit status "gpu-tests (RTX 4080)";
-# --dry-run prints the statuses instead. A skipped test counts as a failure. The
-# code of the commit runs on this computer: read a pull request before checking it.
+# CI has no GPU. The commit, HEAD if none is named, has to be the head of main on
+# GitHub or of an open pull request of this repository, not of a fork. Its tests run
+# in a temporary worktree, and the result is posted as the commit status
+# "gpu-tests (RTX 4080)"; --dry-run prints the statuses instead. A skipped test
+# counts as a failure. The code of the commit runs on this computer: read a pull
+# request before checking it. To check main after a merge:
+#
+#   git fetch && scripts/gpu_check.sh origin/main
 #
 # Needs git, gh (logged in, with push rights) and nvidia-smi, the packages of
 # requirements-export.txt and requirements-tensorrt.txt, and these variables:
@@ -35,6 +38,7 @@ PYTHON=${PYTHON:-python}
 dry_run=
 commit=HEAD
 sha=
+on_main= # set if the commit is the head of main
 work=
 pending= # set once the status "pending" is posted
 finished= # set once the last status is posted
@@ -114,14 +118,24 @@ if heads:
 ' "$listed" "$1"
 }
 
+head_of_main() {
+    gh api "repos/{owner}/{repo}/git/ref/heads/main" --jq .object.sha ||
+        die "cannot read the head of main"
+}
+
 check_commit() {
-    local found
+    local head found
     sha=$(git rev-parse --verify --quiet "$commit^{commit}") ||
         die "$commit is not a commit of this clone; fetch it first"
     gh api --silent "repos/{owner}/{repo}/commits/$sha" ||
         die "$sha is not on GitHub; push it first"
+    head=$(head_of_main)
+    if [ "$head" = "$sha" ]; then
+        on_main=yes
+        return
+    fi
     found=$(pull_request_of "$sha")
-    [ -n "$found" ] || die "$sha is not the head of an open pull request"
+    [ -n "$found" ] || die "$sha is not the head of main or of an open pull request"
     [ "$found" = own ] || die "$sha is from a fork; its code does not run here"
 }
 
@@ -233,16 +247,23 @@ print(f"{passed} passed, {failures + errors} failed, {skipped} skipped")
     summary+="${summary:+; }$name: ${counts#* }"
 }
 
-finish() {
-    local state=success found
-    [ -z "$failed" ] || state=failure
-    echo "gpu_check: $state: $summary"
+# A status of a pull request counts only at its head.
+check_still_head() {
+    local found
     found=$(pull_request_of "$sha")
     if [ "$found" != own ]; then
         post error "the pull request no longer ends at this commit"
         finished=yes
         die "the pull request moved on during the run: check its new head"
     fi
+}
+
+finish() {
+    local state=success
+    [ -z "$failed" ] || state=failure
+    echo "gpu_check: $state: $summary"
+    # A commit of main stays in it, so its result holds even if main moved on.
+    [ -n "$on_main" ] || check_still_head
     post "$state" "$summary"
     finished=yes
     [ -z "$failed" ]
