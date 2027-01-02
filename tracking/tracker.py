@@ -102,6 +102,14 @@ def _as_boxes(boxes: np.ndarray) -> np.ndarray:
     return array
 
 
+def _as_row(values: np.ndarray, name: str, kind: type) -> np.ndarray:
+    """Return the values as an (n,) array; any other shape is refused."""
+    array = np.asarray(values, dtype=kind)
+    if array.ndim != 1:
+        raise ValueError(f"{name} must have shape (n,), got {array.shape}")
+    return array
+
+
 def _new_tracks(found: Detections, first_id: int, noise: MotionNoise) -> _Table:
     count = len(found.boxes)
     return _Table(
@@ -189,8 +197,8 @@ class Tracker:
         A score that is not finite would stay in the label vote of its track for good.
         """
         boxes = _as_boxes(detections.boxes)
-        scores = np.asarray(detections.scores, dtype=float)
-        labels = np.asarray(detections.labels, dtype=int)
+        scores = _as_row(detections.scores, "scores", float)
+        labels = _as_row(detections.labels, "labels", int)
         counts = len(boxes), len(scores), len(labels)
         if len(set(counts)) != 1:
             raise ValueError("{} boxes, {} scores and {} labels".format(*counts))
