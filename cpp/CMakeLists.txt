@@ -75,6 +75,11 @@ foreach(tool assign detector_steps postprocess read_config resize_on_cpu track
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE sort_cpu)
 endforeach()
+# The public tracker, linked to nothing else, for the tests, and the example of it.
+add_executable(track_api tools/track_api.cpp)
+target_link_libraries(track_api PRIVATE motkit::tracker sort_options)
+add_executable(track_boxes examples/track_boxes.cpp)
+target_link_libraries(track_boxes PRIVATE motkit::tracker sort_options)
 # It compiles motkit/detection/resize.cu, the kernel itself.
 target_include_directories(resize_on_cpu PRIVATE ${PROJECT_SOURCE_DIR}/..)
 

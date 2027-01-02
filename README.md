@@ -100,6 +100,34 @@ A detector that can work on a frame while the program tracks and draws the one b
 
 The three keys of the `detector` section, `model`, `engine` and `score_thr`, must be in the file even if your detector does not use them.
 
+### The tracker in C++
+
+The tracker is also a C++ library, [`cpp/tracker`](cpp/tracker), which needs only the C++ standard library. Its one header, [`motkit/tracker.h`](cpp/tracker/include/motkit/tracker.h), takes and returns boxes as x1, y1, x2, y2, not in the order of the Python code above. [`cpp/examples/track_boxes.cpp`](cpp/examples/track_boxes.cpp) is a whole program; this is its loop:
+
+```cpp
+motkit::Tracker tracker(30);  // frames per second
+for (int frame = 0; frame < kFrames; ++frame) {
+    const std::vector<motkit::Track> tracks =
+        frame == 8 ? tracker.skip() : tracker.update(detect(frame));
+    for (const motkit::Track& track : tracks) {
+        std::printf("frame %d: id %lld at %.1f %.1f %.1f %.1f%s\n", frame,
+                    static_cast<long long>(track.id), track.box[0], track.box[1],
+                    track.box[2], track.box[3], track.lost ? ", lost" : "");
+    }
+}
+```
+
+`update` takes the detections of a frame, each with a box, a score and a label; `skip` is for a frame on which the detector did not run. Both return the tracks to show: by default a new object appears with its second detection, and a lost one stays for 0.1 seconds. `motkit::Options` holds `iou_threshold`, `min_hits`, `max_age` and `keep_lost`, which mean what they mean in [How it works](#how-it-works) and have the same defaults. Both also take `dt`, the seconds since the frame before, for frames that are not evenly spaced.
+
+To use it in a CMake project, either add the folder with `add_subdirectory(cpp/tracker)`, or install it and find it; both ways give the target `motkit::tracker`:
+
+```bash
+cmake -S cpp/tracker -B build -DCMAKE_INSTALL_PREFIX=~/motkit && cmake --build build && cmake --install build
+# in the project: find_package(motkit REQUIRED), configured with -DCMAKE_PREFIX_PATH=~/motkit
+```
+
+It needs CMake 3.28 and a C++20 compiler. It gives the same numbers as the Python tracker, to the last bit; this is checked with GCC on x86-64, and other compilers and processors are untried. The library turns off the contraction of `a * b + c` for its own code, and refuses to build with `-ffast-math` and the like.
+
 ### The program
 
 `inference.py` reads `inference.yaml`, detects and tracks the objects of the input video and, with `save_video: true`, writes a video of the same size and frame rate. Every box is drawn with its class, the id of its track and its score; the colour follows the id, so an object that changes its id changes its colour (ten colours, then they start over). Sound is not copied. The output is MPEG-4 Part 2 (`mp4v`), which is the default of `save_video_encoder`; `nvenc` is only in the [C++ version](#the-c-version).
@@ -374,6 +402,8 @@ inference.py           runs the program
 export/                the YOLOX network, its export to ONNX, the D-FINE graph change, the FP16 copy and the engine build
 models/                what each model takes and gives
 cpp/                   the C++ version of the program
+  tracker/             the tracker as a library of its own
+  examples/            a program that uses it
 evaluation/            accuracy: synthetic scenes, metrics, recorded values, BDD100K evaluation, detector AP
 tests/                 golden files, regression tests of old bugs, unit and end-to-end tests
 inference.yaml         settings of the tracker, the detector and the video
