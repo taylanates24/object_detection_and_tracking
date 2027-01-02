@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -14,13 +15,16 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "batches.h"
 #include "drawing.h"
 #include "frames.h"
 #include "picture.h"
 #include "stamps.h"
 #include "tracker.h"
 #include "video.h"
+#include "yaml_value.h"
 
 namespace {
 
@@ -101,10 +105,11 @@ struct Pace {
     Stamps* stamps;  // a null pointer if nothing is noted
 };
 
-// A frame, and what finds the objects in it, unless it is skipped.
+// The frames of one run of the detector, and what finds the objects in each of them.
+// A skipped frame comes alone and with nothing that finds.
 struct Work {
-    cv::Mat* frame;
-    std::optional<Started> found_by;
+    std::vector<cv::Mat*> frames;
+    std::vector<Started> found_by;
 };
 
 // The frames of one video on their way from the detector to the output.
@@ -119,10 +124,11 @@ public:
           dt_(1 / pace.fps),
           real_time_(pace.options.real_time),
           overlap_(pace.options.overlap),
-          stamps_(pace.stamps) {}
+          stamps_(pace.stamps),
+          batches_([this] { return take(); }, loaded.detector->batch()) {}
 
-    // Works on every frame. The detector starts on a frame before the one before it
-    // is tracked and drawn.
+    // Works on every frame. The detector starts on the frames of a run before those of
+    // the run before are tracked and drawn.
     void run() {
         std::optional<Work> pending = next();
         if (!overlap_) {
@@ -145,27 +151,42 @@ public:
     std::int64_t dropped() const { return tracker_.dropped_detections(); }
 
 private:
-    // Takes the next frame and starts the detector on it.
+    // Takes the frames of the next run and starts the detector on them.
     std::optional<Work> next() {
+        Work work{batches_.next(), {}};
+        if (work.frames.empty()) return std::nullopt;
+        // a batch of more than 1 has no skipped frames, so the first one speaks for all
+        const std::int64_t first = grouped_;
+        grouped_ += std::ssize(work.frames);
+        if (settings_.detects_on(first)) {
+            std::vector<Picture> pictures;
+            pictures.reserve(work.frames.size());
+            for (const cv::Mat* frame : work.frames) {
+                pictures.push_back(picture_of(*frame));
+            }
+            work.found_by = loaded_.detector->start(pictures);
+        }
+        return work;
+    }
+
+    // Takes the next frame; a null pointer after the last one.
+    cv::Mat* take() {
         if (interrupted) throw Interrupted{};
         const auto start = Stamps::Clock::now();
         cv::Mat* frame = frames_.take();
-        if (frame == nullptr) return std::nullopt;
+        if (frame == nullptr) return nullptr;
         note(stamps_, Stage::kRead, start);
         if (real_time_) wait_until_due();
-        Work work{frame, std::nullopt};
-        if (settings_.detects_on(read_++)) {
-            work.found_by = loaded_.detector->start(picture_of(*frame));
-        }
-        return work;
+        ++taken_;
+        return frame;
     }
 
     // Waits for the moment at which a live source would give the next frame; the
     // first one is there at once.
     void wait_until_due() {
         const auto now = Stamps::Clock::now();
-        if (read_ == 0) first_ = now;
-        const std::chrono::duration<double> after(static_cast<double>(read_) * dt_);
+        if (taken_ == 0) first_ = now;
+        const std::chrono::duration<double> after(static_cast<double>(taken_) * dt_);
         const auto due =
             first_ + std::chrono::duration_cast<Stamps::Clock::duration>(after);
         std::this_thread::sleep_until(due);
@@ -174,20 +195,28 @@ private:
         stamps_->add(Stage::kDue, due, due);
     }
 
-    // Tracks the objects of a frame, draws them into it and gives it to be written.
+    // Tracks the objects of the frames of a run, one after the other, draws them into
+    // each and gives it to be written.
     void finish(const Work& work) {
-        std::vector<Detection> found;
-        if (work.found_by) found = work.found_by->detect();
+        for (std::size_t at = 0; at < work.frames.size(); ++at) {
+            const bool detected = !work.found_by.empty();
+            std::vector<Detection> found;
+            if (detected) found = work.found_by[at].detect();
+            finish(*work.frames[at], detected ? &found : nullptr);
+        }
+    }
+
+    void finish(cv::Mat& frame, const std::vector<Detection>* found) {
         auto start = Stamps::Clock::now();
-        const auto tracks = tracker_.update(work.found_by ? &found : nullptr, dt_);
+        const auto tracks = tracker_.update(found, dt_);
         note(stamps_, Stage::kTracker, start);
         const auto shown = visible(tracks, settings_.keep_lost, dt_);
         start = Stamps::Clock::now();
-        draw_tracks(*work.frame, shown, loaded_.class_names);
+        draw_tracks(frame, shown, loaded_.class_names);
         note(stamps_, Stage::kDrawing, start);
         if (stamps_ != nullptr) stamps_->shown(shown.size());
         start = Stamps::Clock::now();
-        frames_.give(work.frame);
+        frames_.give(&frame);
         note(stamps_, Stage::kWrite, start);
         ++written_;
     }
@@ -201,7 +230,9 @@ private:
     bool overlap_;
     Stamps* stamps_;
     Stamps::Clock::time_point first_;  // when the first frame was there
-    std::int64_t read_ = 0;
+    Batches batches_;
+    std::int64_t taken_ = 0;
+    std::int64_t grouped_ = 0;  // frames that are in a batch
     std::int64_t written_ = 0;
 };
 
@@ -237,6 +268,23 @@ void report(const Done& done) {
     }
 }
 
+// Stops if the batch of the engine and the settings do not go together, and says what a
+// batch costs.
+void check_batch(std::size_t batch, std::int64_t skip_frame) {
+    if (batch == 1) return;
+    if (skip_frame > 0) {
+        throw ConfigError(std::format(
+            "skip_frame must be 0 with an engine that takes {} pictures at once: a "
+            "batch and skipped frames both spare the GPU, and together they hold back "
+            "too many frames.",
+            batch));
+    }
+    std::cerr << std::format(
+        "INFO: the engine takes {} frames at once; a frame of a live source waits for "
+        "up to {} more\n",
+        batch, batch - 1);
+}
+
 // Works on all frames of the video; `output` may be a null pointer.
 Done track_video(InputVideo& video, FrameSink* output, const Settings& settings,
                  const LoadedDetector& loaded, const Pace& pace) {
@@ -250,7 +298,7 @@ Done track_video(InputVideo& video, FrameSink* output, const Settings& settings,
     }
     const CatchInterrupt caught;
     const auto start = std::chrono::steady_clock::now();
-    Frames frames(*source, output);
+    Frames frames(*source, output, loaded.detector->batch());
     Loop loop(frames, settings, loaded, pace);
     loop.run();
     done.closing = Stamps::Clock::now();
@@ -314,6 +362,7 @@ void run(const Config& config, const Load& load, const RunOptions& options) {
     const LoadedDetector loaded = load(config.detector);
     note(noted, Stage::kLoad, loading);
     loaded.detector->record_to(noted);
+    check_batch(loaded.detector->batch(), config.tracking.skip_frame);
     std::unique_ptr<OutputFile> output;
     if (config.output_video) {
         output = open_output(*config.output_video, config.encoder, video);

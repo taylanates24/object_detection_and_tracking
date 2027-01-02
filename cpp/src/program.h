@@ -32,8 +32,11 @@ struct RunOptions {
 
 // Tracks the objects of the input video and writes the output video.
 //
-// The detector works on a frame while the one before it is tracked and drawn. Frames
-// are tracked and written in their order, and up to an error all frames before it.
+// The detector takes as many frames in one run as its batch, and works on them while
+// the frames of the run before are tracked and drawn. Frames are tracked and written in
+// their order, and up to an error all frames before it; an error of a run is one of all
+// its frames. A batch is not filled at the end of the video, before an error of reading
+// and before a frame of another size.
 //
 // A model takes long to load, so `load` is called after the files are checked. The
 // output file is opened only after it, so a model that does not load leaves an older

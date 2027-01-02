@@ -2,8 +2,9 @@
 
 #include <stdexcept>
 
-Frames::Frames(FrameSource& source, FrameSink* sink) : writes_(sink != nullptr) {
-    for (std::size_t slot = 0; slot < kSlots; ++slot) free_.push(slot);
+Frames::Frames(FrameSource& source, FrameSink* sink, std::size_t batch)
+    : slots_(slots_for(batch)), read_(batch), writes_(sink != nullptr) {
+    for (std::size_t slot = 0; slot < slots_.size(); ++slot) free_.push(slot);
     if (sink != nullptr) writer_ = std::thread([this, sink] { write_all(*sink); });
     try {
         reader_ = std::thread([this, &source] { read_all(source); });
@@ -31,7 +32,7 @@ cv::Mat* Frames::take() {
 }
 
 void Frames::give(const cv::Mat* frame) {
-    for (std::size_t slot = 0; slot < kSlots; ++slot) {
+    for (std::size_t slot = 0; slot < slots_.size(); ++slot) {
         if (&slots_.at(slot) != frame) continue;
         (writes_ ? to_write_ : free_).push(slot);
         return;

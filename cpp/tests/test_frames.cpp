@@ -173,6 +173,37 @@ TEST(FramesTest, TheReaderIsOneFrameAheadOfTheQueue) {
     EXPECT_EQ(source.reads, 3);
 }
 
+TEST(FramesTest, TheReaderReadsABatchAhead) {
+    Numbers source(100);
+    const Frames frames(source, nullptr, 4);
+
+    stand_still(200);
+    EXPECT_EQ(source.reads, 5);  // 4 wait to be taken, the reader holds the next one
+}
+
+// The most that is held at once: one frame in the writer, one waiting for it, two
+// batches and a frame of the next one in the program, and a batch that waits.
+TEST(FramesTest, TheProgramCanHoldTwoBatchesAndOneMoreFrame) {
+    for (const int batch : {1, 4}) {
+        Numbers source(100);
+        Gated sink;
+        std::vector<int> taken;
+        {
+            Frames frames(source, &sink, static_cast<std::size_t>(batch));
+            frames.give(frames.take());
+            frames.give(frames.take());
+            for (int number = 0; number < 2 * batch + 1; ++number) {
+                taken.push_back(number_of(*frames.take()));
+            }
+            stand_still(200);
+            EXPECT_EQ(source.reads, 3 * batch + 3);  // every slot holds a frame
+            sink.gate.count_down();
+        }
+        EXPECT_EQ(taken.front(), 2);
+        EXPECT_EQ(taken.back(), 2 * batch + 2);
+    }
+}
+
 // One frame is in the writer and one waits for it; the program waits with the third.
 TEST(FramesTest, TheProgramWaitsWhileAFrameWaitsToBeWritten) {
     Numbers source(100);

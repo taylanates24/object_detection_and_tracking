@@ -323,6 +323,31 @@ def test_a_place_of_a_batch_does_not_depend_on_the_other_pictures(
         np.testing.assert_array_equal(given[at].scores, given[same_as].scores)
 
 
+def test_the_program_runs_an_engine_of_a_batch(
+    trained_batch: tuple[Files, float], tmp_path: Path
+) -> None:
+    files, _ = trained_batch
+    frames = list(harness.frames())
+    size = frames[0].shape[1], frames[0].shape[0]
+    code = cv2.VideoWriter.fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(tmp_path / "in.mp4"), code, 30, size)
+    for frame in frames[:10]:  # two runs and half of one
+        writer.write(frame)
+    writer.release()
+
+    done = subprocess.run(
+        [gpu_tool("inference"), "--infer_cfg", _config(tmp_path, files, "out.mp4", "")],
+        capture_output=True,
+        timeout=300,
+    )
+
+    assert done.returncode == 0, done.stderr.decode()
+    assert "the engine takes 4 frames at once" in done.stderr.decode()
+    assert "INFO: frames: 10; " in done.stderr.decode()
+    written = cv2.VideoCapture(str(tmp_path / "out.mp4"))
+    assert written.get(cv2.CAP_PROP_FRAME_COUNT) == 10
+
+
 def _refused(files: Files) -> str:
     done = subprocess.run(
         [gpu_tool("run_model"), *files, "1", "0", "0"],
