@@ -172,6 +172,8 @@ python -m evaluation.detection_ap --model models/yolox_x.yaml --onnx model.onnx 
 
 A box is a detection of its best class, as in the program. With `--several-classes` it is one of every class whose score is above the threshold, at most as many detections as the model has boxes; detection transformers are measured this way.
 
+AP and AP50 are averages over the classes that have a label, and the number of these classes is printed next to them. `--without train` adds the AP without that class, for a class with so few labels that its AP is mostly chance; it may be given more than once.
+
 It refuses the official validation split unless `--official-val` is given. With `--onnx` it runs the model with ONNX Runtime on the CPU, which is slow on large sets; with `--engine model.engine` in its place it runs [a TensorRT engine](#run-it-with-tensorrt) on the GPU.
 
 ### Speed
