@@ -102,6 +102,8 @@ STAGES = (
     "drawing",
     "encode",
 )
+# those that a run of a batch of frames notes once
+PER_RUN = ("preprocess", "submit", "wait")
 # in which the program waits for the other threads, or hands a frame to them
 HANDOVERS = ("read", "write")
 # The work of a frame on the stream, by CUDA events, by the number of its parts: from a
@@ -566,6 +568,29 @@ def levels(values: np.ndarray) -> list[dict[str, float]] | None:
     ]
 
 
+def per_frame(record: dict[str, Any]) -> dict[str, Any]:
+    """Give every frame its share of what a run of several frames noted once.
+
+    The C++ program notes the stages of a run once for all its frames, and how many
+    they were in "batches". The time of such a stage is cut into equal parts, one for
+    each frame, so the stages still add up to what the run took.
+    """
+    batches = record.get("batches", [])
+    if all(frames == 1 for frames in batches):
+        return record
+    stamps = dict(record["stamps"])
+    for stage in PER_RUN:
+        stamps[stage] = [
+            (start + part * (end - start) / n, start + (part + 1) * (end - start) / n)
+            for (start, end), n in zip(stamps[stage], batches, strict=True)
+            for part in range(n)
+        ]
+    graphed = [
+        one for one, n in zip(record["graphed"], batches, strict=True) for _ in range(n)
+    ]
+    return record | {"stamps": stamps, "graphed": graphed, "batches": []}
+
+
 def _spans(record: dict[str, Any], stages: Sequence[str]) -> np.ndarray:
     """Return (stages, frames, 2), the start and end of every stage in seconds."""
     stamps = record["stamps"]
@@ -667,7 +692,7 @@ def check_graph(record: dict[str, Any], graph: bool, warmup: int) -> None:
     A detector that cannot capture its work goes on without a graph, which would pass
     for a turn with one.
     """
-    ran = record.get("graphed", [])[warmup:]
+    ran = per_frame(record).get("graphed", [])[warmup:]
     if ran and any(one != graph for one in ran):
         raise SystemExit(
             f"{sum(ran)} of {len(ran)} frames after the warm-up were run from a CUDA "
@@ -676,19 +701,24 @@ def check_graph(record: dict[str, Any], graph: bool, warmup: int) -> None:
 
 
 def check_overlap(record: dict[str, Any], overlap: bool, warmup: int) -> None:
-    """Stop unless the frames after the warm-up overlapped as `overlap` says.
+    """Stop unless the runs after the warm-up overlapped as `overlap` says.
 
-    A frame overlaps the next one if that is submitted before the outputs of the
-    frame are turned into detections. Only a `CudaDetector` can do this.
+    A run overlaps the next one if that is submitted before the outputs of the run are
+    turned into detections. Only a `CudaDetector` can do this. A run is a frame, or a
+    batch of them in the C++ program.
     """
     if not record.get("graphed"):
         return
-    submitted = [start for start, _ in record["stamps"]["submit"][warmup + 1 :]]
-    used = [start for start, _ in record["stamps"]["postprocess"][warmup:-1]]
+    submit = record["stamps"]["submit"]
+    batches = record.get("batches") or [1] * len(submit)
+    first = np.cumsum([0, *batches[:-1]])  # the first frame of every run
+    runs = [run for run in range(len(submit) - 1) if first[run] >= warmup]
+    submitted = [submit[run + 1][0] for run in runs]
+    used = [record["stamps"]["postprocess"][first[run]][0] for run in runs]
     overlapped = sum(a < b for a, b in zip(submitted, used, strict=True))
     if overlapped != (len(used) if overlap else 0):
         raise SystemExit(
-            f"{overlapped} of {len(used)} frames after the warm-up overlapped the next "
+            f"{overlapped} of {len(used)} runs after the warm-up overlapped the next "
             f"one; {'all' if overlap else 'none'} of them should have."
         )
 
@@ -704,6 +734,7 @@ def analyze(record: dict[str, Any], warmup: int) -> dict[str, Any]:
         p50 and p95 of the stages and of the latency, throughput, the part of the
         time of the program that no stage explains, and the times around the frames.
     """
+    record = per_frame(record)
     stages = [s for s in STAGES if s != "encode" or s in record["stamps"]]
     spans = _spans(record, stages)
     waits = (*HANDOVERS, "pace") if "due" in record["stamps"] else HANDOVERS

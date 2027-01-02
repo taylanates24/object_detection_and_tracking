@@ -262,9 +262,20 @@ The tests of the TensorRT engine need a GPU, so CI does not run them. With `requ
 
 ### The C++ version
 
-A C++ version of the program is in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec; as in `inference.py`, one frame at most waits between each of them and the program. It gives the same numbers as the Python code, to the last bit, and on the same detections its `mp4v` output is the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow.
+A C++ version of the program is in `cpp/`. It runs the models that the Python program prepares on the GPU (D-FINE-S), with the same config file, the same definition files and the same engine file; `inference.py` runs the others. The frames are read and written in threads of their own, so the program does not wait for the codec; as in `inference.py`, one frame at most waits between each of them and the program, more only before the program with an engine of a batch. It gives the same numbers as the Python code, to the last bit, and on the same detections its `mp4v` output is the same video, byte by byte. `tests/cpp/` checks this: it runs small C++ programs, and the program itself with a GPU that is not there, and compares what they write with the golden files and with the Python code. It also compiles the GPU kernel of the resize, `detection/resize.cu`, for the CPU and compares its result with Pillow.
 
 With `save_video_encoder: nvenc` in the config file, which may be left out otherwise, the C++ program writes H.264 with NVENC, the video encoder of NVIDIA GPUs, at half a bit per pixel and frame and with preset p4. The encoder gets the pixels that `mp4v` gets, converted with BT.601, and the file says so. It needs an NVIDIA GPU with NVENC and a driver of version 610 or newer, but no CUDA toolkit; without them the program stops with a message and does not fall back to `mp4v`. The Python program writes no such file, so `tests/cpp/test_nvenc.py`, which needs a GPU, compares the frames instead.
+
+The C++ program can also run the model on several frames at once. The engine file says how many, so there is nothing to set in the config file. Set a fixed batch in the model, after making the FP16 copy if there is one, and build an engine of it:
+
+```bash
+python -m export.set_batch --input model.onnx --output model_b4.onnx --batch 4
+python -m export.build_engine --input model_b4.onnx --output model_b4.engine
+```
+
+The program then takes that many frames, runs the model on them once, and tracks, draws and writes them in their order. A frame of a live source waits for the rest of its batch. A batch that is not full, at the end of a video or before a frame of another size, is run all the same. A frame in a given place of a batch gets the same outputs whatever the other frames are, but not quite the same in another place, or as from an engine of one image, so a box near the score threshold may differ. With FP16 the difference is larger than with FP32, and in a crowded scene the tracks and their ids can differ in many frames. `skip_frame` must be 0 with such an engine. The Python program, and the scripts that measure accuracy, run engines of one image only.
+
+Use an engine of a batch only for a video file that is processed without an output video. Of the cases measured, only such a job got faster, and not at every resolution. Each frame also takes longer from its reading to its result, with a live source much longer.
 
 Building it needs CMake 3.28, Ninja and a C++20 compiler. CMake downloads yaml-cpp 0.9.0. OpenCV 5.1.0, with the FFmpeg of the Python package, and GoogleTest 1.18.0 are built once by a script, which also needs make, nasm and pkg-config; CMake finds FFmpeg with pkg-config too. The script adds NVENC to FFmpeg, for which it downloads the headers of [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) (MIT):
 
@@ -308,7 +319,7 @@ python -m scripts.bench_program --run models/dfine_s.yaml dfine_s_fp16.engine \
 
 With `--compare-cpu` every case also takes turns with the input prepared on the CPU, and with `--compare-no-overlap` with each frame finished before the next one is read. With `--cost` the unchanged program runs beside the measured one, which tells what the measurement costs and checks that both write the same video.
 
-With `--cpp cpp/build/gpu/inference` every case also takes turns with the C++ program, which notes the same stages on the same clock; no CUDA events are queued for either program then. With `--real-time` the frames are taken at the rate of the video, as a live source gives them, without overlap, and the latency of a frame counts from the moment at which it is due.
+With `--cpp cpp/build/gpu/inference` every case also takes turns with the C++ program, which notes the same stages on the same clock; no CUDA events are queued for either program then. With an engine of a batch the C++ program notes the stages of a run once, and each of its frames gets an equal part of that time. With `--real-time` the frames are taken at the rate of the video, as a live source gives them, without overlap, and the latency of a frame counts from the moment at which it is due.
 
 ## Project structure
 

@@ -42,7 +42,7 @@ def _nvenc(
     """Run the C++ program on `in.mp4` of the folder, writing `nvenc.mp4`."""
     output = str(folder / "nvenc.mp4")
     config = _write_config(folder, output, save_video_encoder="nvenc")
-    return _cpp(folder, config, fails, at)
+    return _cpp(folder, config, (fails, at))
 
 
 def _info(path: Path) -> str:

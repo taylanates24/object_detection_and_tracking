@@ -100,6 +100,30 @@ def test_the_benchmark_sums_up_what_the_program_noted(tmp_path: Path) -> None:
     assert result["latency"]["p50"] > 0 and result["load_s"] >= 0
 
 
+def test_the_stages_of_a_run_are_noted_once_for_its_frames(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4", Source())  # 40 frames
+    config = _write_config(tmp_path, str(tmp_path / "noted.mp4"))
+    command = [tool("fake_program"), "nothing", "0", "--batch", "3"]
+    command += ["--infer_cfg", config, "--record", "times.json"]
+    data = _bytes_of(_scripted(number) for number in range(FRAMES))
+
+    done = subprocess.run(
+        command, input=data, capture_output=True, cwd=tmp_path, timeout=120
+    )
+
+    assert done.returncode == 0, done.stderr.decode()
+    record = json.loads((tmp_path / "times.json").read_text())
+    assert record["batches"] == [3] * 13 + [1]
+    assert record["graphed"] == [False] + [True] * 13
+    stamps = record["stamps"]
+    assert {len(stamps[name]) for name in ("preprocess", "submit", "wait")} == {14}
+    assert {len(stamps[name]) for name in ("decode", "postprocess", "tracker")} == {40}
+    bench_program.check_graph(record, True, 3)
+    bench_program.check_overlap(record, True, 3)
+    result = bench_program.analyze(record, warmup=3)
+    assert result["frames"] == FRAMES - 3
+
+
 def test_noting_the_times_changes_nothing_that_is_written(tmp_path: Path) -> None:
     _make_video(tmp_path / "in.mp4", Source())
     plain = _run(tmp_path, _write_config(tmp_path, str(tmp_path / "plain.mp4")))

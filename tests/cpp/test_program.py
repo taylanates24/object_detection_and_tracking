@@ -137,12 +137,13 @@ def _write_config(
 def _cpp(
     folder: Path,
     config: str,
-    fails: str = "nothing",
-    at: int = 0,
-    runs: int = FRAMES,
+    fails: tuple[str, int] = ("nothing", 0),  # what happens, and at which run
+    pictures: int = FRAMES,
+    batch: int = 1,
 ) -> subprocess.CompletedProcess:
-    command = [tool("fake_program"), fails, str(at), "--infer_cfg", config]
-    data = _bytes_of(_scripted(number) for number in range(runs))
+    command = [tool("fake_program"), fails[0], str(fails[1]), "--batch", str(batch)]
+    command += ["--infer_cfg", config]
+    data = _bytes_of(_scripted(number) for number in range(pictures))
     return subprocess.run(
         command, input=data, capture_output=True, cwd=folder, timeout=120
     )
@@ -174,8 +175,21 @@ def _without_speed(line: str) -> str:
     return line.split(";")[0] if line.startswith("INFO: frames") else line
 
 
+def _batch_note(batch: int) -> list[str]:
+    """What the C++ program alone says, of a batch of more than one picture."""
+    if batch == 1:
+        return []
+    return [
+        f"INFO: the engine takes {batch} frames at once; a frame of a live source "
+        f"waits for up to {batch - 1} more"
+    ]
+
+
 def _same_run(
-    folder: Path, caplog: pytest.LogCaptureFixture, tracker: str = ""
+    folder: Path,
+    caplog: pytest.LogCaptureFixture,
+    tracker: str = "",
+    batch: int = 1,
 ) -> None:
     """Fail unless both programs write the same video and say the same."""
     caplog.set_level(logging.INFO)
@@ -183,7 +197,8 @@ def _same_run(
     _python(_write_config(folder, str(folder / "python.mp4"), tracker))
     said = [f"{r.levelname}: {r.getMessage()}" for r in caplog.records]
 
-    done = _cpp(folder, _write_config(folder, str(folder / "cpp.mp4"), tracker))
+    config = _write_config(folder, str(folder / "cpp.mp4"), tracker)
+    done = _cpp(folder, config, batch=batch)
 
     assert done.returncode == 0, done.stderr.decode()
     expected, written = _frames(folder / "python.mp4"), _frames(folder / "cpp.mp4")
@@ -192,7 +207,8 @@ def _same_run(
         np.testing.assert_array_equal(one, other, err_msg=f"frame {number}")
     assert (folder / "cpp.mp4").read_bytes() == (folder / "python.mp4").read_bytes()
     assert [_without_speed(line) for line in _log_lines(done)] == [
-        _without_speed(line) for line in said
+        *_batch_note(batch),
+        *(_without_speed(line) for line in said),
     ]
 
 
@@ -237,6 +253,78 @@ def test_videos_of_other_lengths_sizes_and_rates(
     _same_run(tmp_path, caplog)
 
 
+@pytest.mark.parametrize("batch", [2, 3, 4, 8])
+@pytest.mark.parametrize("runs, more", [(0, 1), (1, -1), (1, 0), (1, 1), (5, 0)])
+def test_a_batch_writes_the_video_of_python(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    batch: int,
+    runs: int,
+    more: int,
+) -> None:
+    """Videos of a full number of runs, and of one frame more and less."""
+    _make_video(tmp_path / "in.mp4", Source(frames=runs * batch + more))
+
+    _same_run(tmp_path, caplog, batch=batch)
+
+
+@pytest.mark.parametrize(
+    "tracker", ["min_hits: 4, max_age: 0.1, keep_lost: 1.0", "iou_threshold: 0.7"]
+)
+def test_a_batch_keeps_the_order_of_the_frames(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, tracker: str
+) -> None:
+    _make_video(tmp_path / "in.mp4", Source())
+
+    _same_run(tmp_path, caplog, tracker, batch=4)
+
+
+def test_a_batch_and_skipped_frames_are_refused(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4", Source(frames=3))
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"an older video")
+
+    done = _cpp(tmp_path, _write_config(tmp_path, str(out), "skip_frame: 1"), batch=2)
+
+    assert done.returncode == 1
+    said = done.stderr.decode().splitlines()[-1]
+    assert said.startswith("skip_frame must be 0 with an engine that takes 2 pictures")
+    assert out.read_bytes() == b"an older video"
+
+
+@pytest.mark.parametrize("fails", ["queue", "wait"])
+@pytest.mark.parametrize("at", [0, 1, 4])
+def test_an_error_of_a_run_loses_the_frames_from_its_first_one_on(
+    tmp_path: Path, fails: str, at: int
+) -> None:
+    batch = 3
+    _make_video(tmp_path / "in.mp4", Source(frames=14))  # 4 full runs and 2 frames
+    with pytest.raises(RuntimeError, match="the model failed"):
+        _python(_write_config(tmp_path, str(tmp_path / "python.mp4")), at * batch)
+
+    config = _write_config(tmp_path, str(tmp_path / "cpp.mp4"))
+    done = _cpp(tmp_path, config, (fails, at), batch=batch)
+
+    assert done.returncode == 1
+    assert done.stderr.decode().splitlines()[-1] == "the model failed"
+    assert len(_frames(tmp_path / "cpp.mp4")) == at * batch
+    assert (tmp_path / "cpp.mp4").read_bytes() == (tmp_path / "python.mp4").read_bytes()
+
+
+def test_ctrl_c_with_a_batch_leaves_the_runs_before_it(tmp_path: Path) -> None:
+    _make_video(tmp_path / "in.mp4", Source())
+    full = _cpp(tmp_path, _write_config(tmp_path, str(tmp_path / "full.mp4")))
+    assert full.returncode == 0, full.stderr.decode()
+    config = _write_config(tmp_path, str(tmp_path / "cut.mp4"))
+
+    done = _cpp(tmp_path, config, ("interrupt", 2), batch=4)
+
+    assert done.returncode == 130, done.stderr.decode()
+    frames = _frames(tmp_path / "cut.mp4")
+    assert len(frames) == 8  # the runs 0 and 1; run 2 was started and is left
+    np.testing.assert_array_equal(frames, _frames(tmp_path / "full.mp4")[:8])
+
+
 def test_a_video_that_ends_too_early_is_warned_about(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -278,7 +366,9 @@ def test_the_video_written_up_to_an_error_is_that_of_python(
     with pytest.raises(RuntimeError, match="the model failed"):
         _python(_write_config(tmp_path, str(tmp_path / "python.mp4")), at)
 
-    done = _cpp(tmp_path, _write_config(tmp_path, str(tmp_path / "cpp.mp4")), fails, at)
+    done = _cpp(
+        tmp_path, _write_config(tmp_path, str(tmp_path / "cpp.mp4")), (fails, at)
+    )
 
     assert done.returncode == 1
     assert done.stderr.decode().splitlines()[-1] == "the model failed"
@@ -292,7 +382,7 @@ def test_ctrl_c_leaves_a_video_that_can_be_read(tmp_path: Path) -> None:
     assert full.returncode == 0, full.stderr.decode()
     config = _write_config(tmp_path, str(tmp_path / "cut.mp4"))
 
-    done = _cpp(tmp_path, config, "interrupt", 9)
+    done = _cpp(tmp_path, config, ("interrupt", 9))
 
     assert done.returncode == 130, done.stderr.decode()
     assert done.stderr.decode().splitlines()[-1] == "interrupted"
@@ -311,7 +401,7 @@ def _refused(folder: Path, output: str, **values: object) -> None:
         inference.run(read_config(config), loaded.append)
 
     # no run has an output: the program would fail, if it got so far as to load
-    done = _cpp(folder, config, runs=0)
+    done = _cpp(folder, config, pictures=0)
 
     assert loaded == []
     assert done.returncode == 1
