@@ -12,10 +12,12 @@ QUEUED = ["stage", "queue"]  # what is done for one picture, without and with a 
 FROM_GRAPH = ["stage", "launch"]
 
 
-def _steps(*commands: str, one_piece: int = 1, fails: str = "nothing") -> list:
+def _steps(
+    *commands: str, one_piece: int = 1, fails: str = "nothing", batch: int = 1
+) -> list:
     """Return what the detector orders for each command, and how each command ends."""
     lines = run_tool(
-        "detector_steps", one_piece, fails, data="\n".join(commands).encode()
+        "detector_steps", one_piece, fails, batch, data="\n".join(commands).encode()
     )
     done: list[list[str]] = [[]]
     for line in lines.decode().splitlines():
@@ -142,3 +144,56 @@ def test_a_picture_without_a_pixel_is_refused() -> None:
         ["error a picture has no pixel"],
         ["wait", _box(0), "ok"],
     ]
+
+
+def test_the_pictures_of_a_run_are_queued_once_and_keep_their_places() -> None:
+    steps = _steps(
+        "group 32 64 3 0 3 5",
+        "detect 2",
+        "detect 0",
+        "detect 1",
+        batch=3,
+    )
+
+    assert steps == [
+        ["stage 3", "queue", "ok"],
+        ["wait", _box(5), "ok"],  # one wait for the whole run
+        [_box(0), "ok"],
+        [_box(3), "ok"],
+    ]
+
+
+def test_a_run_that_is_not_full_gives_only_its_pictures() -> None:
+    steps = _steps(
+        "group 32 64 3 1 2 3",
+        "group 32 64 1 9",
+        "detect 3",
+        "detect 4",
+        "detect 2",
+        batch=3,
+    )
+
+    assert steps[1] == ["wait", "capture", "stage 1", "launch", "ok one piece"]
+    assert steps[2] == ["wait", _box(9), "ok one piece"]
+    assert steps[3][0].startswith("error")  # no picture was started on that place
+    assert steps[4] == [_box(3), "ok one piece"]  # of the run before
+
+
+def test_an_error_of_a_run_is_the_error_of_all_its_pictures() -> None:
+    steps = _steps("group 32 64 2 0 1", "detect 0", "detect 1", fails="wait", batch=2)
+
+    assert steps[1:] == [["wait", "error the run failed"], ["error the run failed"]]
+
+
+@pytest.mark.parametrize(
+    "command, error",
+    [
+        ("group 32 64 3 0 1 2", "error a run takes 1 to 2 pictures, not 3"),
+        ("group 32 64 0", "error a run takes 1 to 2 pictures, not 0"),
+        ("mixed", "error the pictures of a run must have one size"),
+    ],
+)
+def test_pictures_that_cannot_be_one_run_are_refused(command: str, error: str) -> None:
+    steps = _steps("group 32 64 2 0 1", command, "detect 1", batch=2)
+
+    assert steps[1:] == [[error], ["wait", _box(1), "ok"]]

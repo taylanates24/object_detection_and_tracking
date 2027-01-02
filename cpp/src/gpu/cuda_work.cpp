@@ -25,7 +25,9 @@ std::string text_of(const std::vector<std::int64_t>& shape) {
 
 void check_engine(const TrtEngine& engine, const ModelSpec& model,
                   const DetectorConfig& config) {
-    const std::vector<std::int64_t> expected{1, 3, model.height, model.width};
+    // the engine says how many pictures a run takes
+    const std::vector<std::int64_t> expected{static_cast<std::int64_t>(engine.batch()),
+                                             3, model.height, model.width};
     if (engine.input_shape() == expected && engine.classes() == model.classes.size()) {
         return;
     }
@@ -41,8 +43,8 @@ void check_engine(const TrtEngine& engine, const ModelSpec& model,
 CudaWork::CudaWork(const DetectorConfig& config)
     : model_(supported_model(config.model)),
       engine_(config.engine),
-      preprocessor_((check_engine(engine_, model_, config), model_), engine_.stream(),
-                    engine_.input()) {}
+      preprocessor_((check_engine(engine_, model_, config), model_), engine_.batch(),
+                    engine_.stream(), engine_.input()) {}
 
 // The graph and the memory go after this, so nothing may still be running.
 CudaWork::~CudaWork() { static_cast<void>(cudaStreamSynchronize(engine_.stream())); }
@@ -65,7 +67,7 @@ void CudaWork::launch() {
 std::vector<float> CudaWork::input() const {
     const auto pixels = static_cast<std::size_t>(model_.height) *
                         static_cast<std::size_t>(model_.width);
-    std::vector<float> values(pixels * 3);
+    std::vector<float> values(engine_.batch() * pixels * 3);
     check_cuda(cudaMemcpy(values.data(), engine_.input(), values.size() * sizeof(float),
                           cudaMemcpyDeviceToHost));
     return values;

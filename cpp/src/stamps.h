@@ -34,15 +34,20 @@ public:
     using Clock = std::chrono::steady_clock;
 
     // Notes a stage that started at `start` and ends now, or at `end`. The nth time of
-    // a stage is that of the nth frame. A stage is noted by one thread only, so the
+    // a stage is that of the nth frame, or of the nth run for the stages of a run. A
+    // stage is noted by one thread only, so the
     // threads of a program need no lock.
     void add(Stage stage, Clock::time_point start) { add(stage, start, Clock::now()); }
     void add(Stage stage, Clock::time_point start, Clock::time_point end) {
         spans_.at(static_cast<std::size_t>(stage)).emplace_back(start, end);
     }
 
-    // Of every run of the engine: whether it was one piece.
-    void graphed(bool one_piece) { graphed_.push_back(one_piece); }
+    // Of every run of the engine: how many pictures it was for and whether it was one
+    // piece. The stages of a run are noted once for all its pictures.
+    void ran(std::size_t pictures, bool one_piece) {
+        batches_.push_back(pictures);
+        graphed_.push_back(one_piece);
+    }
 
     // Of every frame: how many tracks were drawn.
     void shown(std::size_t tracks) { tracks_.push_back(tracks); }
@@ -56,6 +61,7 @@ private:
 
     std::array<std::vector<Span>, static_cast<std::size_t>(Stage::kCount)> spans_;
     std::vector<std::size_t> tracks_;
+    std::vector<std::size_t> batches_;
     std::vector<bool> graphed_;
 };
 

@@ -45,6 +45,8 @@ void Stamps::write(std::ostream& out, Clock::time_point start,
     }
     out << R"(}, "tracks": )";
     write_array(out, tracks_, [](std::size_t count) { return std::to_string(count); });
+    out << R"(, "batches": )";
+    write_array(out, batches_, [](std::size_t count) { return std::to_string(count); });
     out << R"(, "graphed": )";
     write_array(out, graphed_, [](bool one) { return one ? "true" : "false"; });
     // the work of the GPU is not split, and no packages are imported

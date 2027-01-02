@@ -29,14 +29,19 @@ public:
     std::size_t classes() const {
         return static_cast<std::size_t>(scores_.shape.back());
     }
+    // Pictures of one run: the first side of every tensor.
+    std::size_t batch() const {
+        return static_cast<std::size_t>(images_.shape.front());
+    }
 
     cudaStream_t stream() const { return stream_.get(); }  // on which the engine runs
     float* input() const { return images_.on_gpu.data(); }
 
-    void submit() const;       // queues one run on what the input holds
-    void copy_out() const;     // queues the copies of the outputs to the host
-    void wait() const;         // until all that was queued is done
-    RawOutputs fetch() const;  // the outputs as `copy_out` brought them
+    void submit() const;    // queues one run on what the input holds
+    void copy_out() const;  // queues the copies of the outputs to the host
+    void wait() const;      // until all that was queued is done
+    // The outputs of the first `pictures` pictures, as `copy_out` brought them.
+    std::vector<RawOutputs> fetch(std::size_t pictures) const;
 
 private:
     // An input or an output: float32, on the GPU.
