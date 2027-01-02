@@ -8,8 +8,8 @@
 //
 // Several assignments can have the largest total, for example when two detections are
 // the same box. Then the order in which the jobs are looked at decides. It is the one
-// of `scipy.optimize.linear_sum_assignment`, which the Python tracker uses: from the
-// last job to the first, and the last of the list takes the place of a settled one.
+// of motkit/tracking/assignment.py and of `scipy.optimize.linear_sum_assignment`: from
+// the last job to the first, and the last of the list takes the place of a settled one.
 
 #include "assignment.h"
 

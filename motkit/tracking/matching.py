@@ -5,7 +5,8 @@ IoU, without the pairs under a minimum overlap. Boxes are y1, x1, y2, x2.
 """
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
+
+from motkit.tracking.assignment import best_assignment
 
 
 def _area(boxes: np.ndarray) -> np.ndarray:
@@ -37,6 +38,6 @@ def match(
     detections. A box is in one pair at most.
     """
     overlap = iou(tracks, detections)
-    rows, columns = linear_sum_assignment(overlap, maximize=True)
+    rows, columns = best_assignment(overlap)
     enough = overlap[rows, columns] >= threshold
     return rows[enough], columns[enough]
