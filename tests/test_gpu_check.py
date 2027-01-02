@@ -29,6 +29,13 @@ if arguments[:2] == ["pr", "list"]:
     calls = sum('"pr", "list"' in line for line in open(os.environ["FAKE_LOG"]))
     later = os.environ.get("FAKE_PRS_LATER")
     print(later if later and calls > 1 else os.environ["FAKE_PRS"])
+elif "repos/{owner}/{repo}/git/ref/heads/main" in arguments:
+    calls = sum("ref/heads/main" in line for line in open(os.environ["FAKE_LOG"]))
+    later = os.environ.get("FAKE_MAIN_LATER")
+    head = later if later and calls > 1 else os.environ.get("FAKE_MAIN", "0" * 40)
+    if head == "fail":
+        sys.exit(1)
+    print(head)
 elif "/commits/" in arguments[-1]:
     sys.exit(0 if arguments[-1].rsplit("/", 1)[1] in os.environ["FAKE_PUSHED"] else 1)
 """
@@ -398,13 +405,39 @@ def test_a_lock_file_stops_the_run(project: Project) -> None:
     "changes, reason",
     [
         ({"FAKE_PUSHED": ""}, "not on GitHub; push it first"),
-        ({"FAKE_PRS": "[]"}, "not the head of an open pull request"),
+        ({"FAKE_PRS": "[]"}, "not the head of main or of an open pull request"),
+        ({"FAKE_MAIN": "fail"}, "cannot read the head of main"),
     ],
 )
 def test_a_commit_without_a_pull_request_is_refused(
     project: Project, changes: dict, reason: str
 ) -> None:
     _refused(project.run(**changes), reason)
+
+
+def test_the_head_of_main_needs_no_pull_request(project: Project) -> None:
+    run = project.run(FAKE_MAIN=project.sha, FAKE_PRS="[]")
+
+    assert run.code == 0, run.output
+    assert [state for state, _ in run.statuses] == ["pending", "success"]
+
+
+def test_main_may_move_on_during_the_run(project: Project) -> None:
+    run = project.run(FAKE_MAIN=project.sha, FAKE_MAIN_LATER="0" * 40, FAKE_PRS="[]")
+
+    assert run.code == 0, run.output
+    assert [state for state, _ in run.statuses] == ["pending", "success"]
+
+
+def test_an_older_commit_of_main_is_refused(project: Project) -> None:
+    _write(project.repository, {"later.txt": "later"})
+    _git(project.repository, "add", ".")
+    _git(project.repository, "commit", "--quiet", "-m", "later")
+    head = _git(project.repository, "rev-parse", "HEAD")
+
+    run = project.run(project.sha, FAKE_MAIN=head, FAKE_PRS="[]")
+
+    _refused(run, "not the head of main or of an open pull request")
 
 
 def test_a_fork_is_refused(project: Project) -> None:
