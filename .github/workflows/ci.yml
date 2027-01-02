@@ -208,7 +208,7 @@ jobs:
       - name: clang-tidy
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: cpp
-        run: run-clang-tidy-18 -quiet -p build/cpu '/cpp/(src|tools)/' # not yaml-cpp
+        run: run-clang-tidy-18 -quiet -p build/cpu '/cpp/(src|tools|tracker|examples)/' # not yaml-cpp
 
       - name: Tests of the threads
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

@@ -1,4 +1,4 @@
-#include "tracker.h"
+#include "motkit/core/tracker.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,9 @@
 #include <stdexcept>
 #include <string>
 
-#include "matching.h"
+#include "motkit/core/matching.h"
+
+namespace motkit::core {
 
 namespace {
 
@@ -128,3 +130,5 @@ std::vector<Track> Tracker::report() const {
     }
     return tracks;
 }
+
+}  // namespace motkit::core

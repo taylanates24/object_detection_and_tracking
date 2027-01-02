@@ -20,7 +20,7 @@ Checks: >
   readability-identifier-naming,
   readability-redundant-*
 WarningsAsErrors: '*'
-HeaderFilterRegex: 'cpp/(src|tools)/'
+HeaderFilterRegex: 'cpp/(src|tools|tracker|examples)/'
 CheckOptions:
   readability-function-size.ParameterThreshold: 5
   readability-function-size.LineThreshold: 50

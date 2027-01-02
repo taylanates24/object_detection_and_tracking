@@ -1,6 +1,8 @@
-#include "matching.h"
+#include "motkit/core/matching.h"
 
 #include <algorithm>
+
+namespace motkit::core {
 
 namespace {
 
@@ -37,3 +39,5 @@ std::vector<Pair> match(const std::vector<Box>& tracks,
     });
     return pairs;
 }
+
+}  // namespace motkit::core
