@@ -58,11 +58,16 @@ def test_the_yolox_file_of_the_repository_states_what_the_checkpoint_takes() -> 
     assert (model.channels, model.divide_by, model.nms_iou) == ("bgr", 1, 0.65)
 
 
-def test_the_d_fine_file_of_the_repository_states_what_the_checkpoint_takes() -> None:
-    model = read_model(str(ROOT / "models" / "dfine_s.yaml"))
+@pytest.mark.parametrize(
+    ("name", "size"), [("dfine_s", (640, 640)), ("dfine_s_1280x736", (736, 1280))]
+)
+def test_the_d_fine_files_of_the_repository_state_what_the_checkpoints_take(
+    name: str, size: tuple[int, int]
+) -> None:
+    model = read_model(str(ROOT / "models" / f"{name}.yaml"))
 
     assert model.classes == read_model(str(ROOT / "models" / "yolox_x.yaml")).classes
-    assert (model.height, model.width) == (640, 640)
+    assert (model.height, model.width) == size
     assert (model.resize, model.resampling, model.pad_value) == ("stretch", "pil", None)
     assert (model.channels, model.divide_by, model.nms_iou) == ("rgb", 255, None)
 

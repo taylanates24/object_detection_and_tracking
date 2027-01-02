@@ -5,8 +5,8 @@ tracker:
   keep_lost: 0.1      # seconds for which the box of a lost track is still drawn
   skip_frame: 0       # frames without detection after each one with it
 detector:
-  model: 'models/yolox_x.yaml'  # what the model takes and gives
-  engine: 'yolox_x.engine'      # built from the exported model, see the README
+  model: 'models/dfine_s_1280x736.yaml'  # what the model takes and gives
+  engine: 'dfine_s_1280x736.engine'      # built from the exported model, see the README
   score_thr: 0.4
 input_video: 'tokyo_1.mp4'
 save_video: True

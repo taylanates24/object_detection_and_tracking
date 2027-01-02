@@ -32,6 +32,7 @@ pytestmark = pytest.mark.gpu
 
 MODELS = Path(__file__).parents[1] / "models"
 DFINE = read_model(str(MODELS / "dfine_s.yaml"))
+WIDE = read_model(str(MODELS / "dfine_s_1280x736.yaml"))
 # not a square, the other order of the channels and other values
 OTHER = DFINE._replace(height=384, width=640, channels="bgr", divide_by=1)
 
@@ -97,9 +98,10 @@ def test_the_input_is_the_one_of_the_cpu(dfine: Input, size: tuple[int, int]) ->
     dfine.check(noise(*size))
 
 
-def test_the_input_of_a_model_that_is_not_a_square() -> None:
-    made = Input(OTHER)
-    for size in [(720, 1280), (1280, 720), (300, 1000)]:
+@pytest.mark.parametrize("model", [OTHER, WIDE], ids=["384x640", "736x1280"])
+def test_the_input_of_a_model_that_is_not_a_square(model: ModelSpec) -> None:
+    made = Input(model)
+    for size in [(720, 1280), (1280, 720), (300, 1000), (1080, 1920)]:
         made.check(noise(*size))
     made.close()
 

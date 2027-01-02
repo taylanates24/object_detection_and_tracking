@@ -1,0 +1,22 @@
+# D-FINE-S fine-tuned on BDD100K with an input of 1280 by 736 pixels (width by height),
+# as the detector uses it. export/adapt_dfine.py turns the ONNX export of D-FINE into a
+# model with these inputs and outputs.
+classes:
+  - pedestrian
+  - rider
+  - car
+  - truck
+  - bus
+  - train
+  - motorcycle
+  - bicycle
+  - traffic light
+  - traffic sign
+height: 736  # of the model input, pixels
+width: 1280
+resize: stretch  # fill the input; the shape of the image is not kept
+pad_value: null  # there is no padding with stretch
+resampling: pil  # the bilinear resize the model was trained with: cv2 or pil
+channels: rgb  # the order of the channels that the model was trained with
+divide_by: 255  # pixel values from 0 to 255 are divided by this
+nms_iou: null  # a detection transformer gives no duplicate boxes in a class

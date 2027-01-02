@@ -11,11 +11,13 @@ from detection.resample import weight_table
 from tests.cpp.tools import run_tool
 from tests.resize_cases import SIZES, noise
 
-MODEL = read_model(str(Path(__file__).parents[2] / "models" / "dfine_s.yaml"))
+MODELS = Path(__file__).parents[2] / "models"
+MODEL = read_model(str(MODELS / "dfine_s.yaml"))
+WIDE = read_model(str(MODELS / "dfine_s_1280x736.yaml"))
 
 
 @pytest.mark.parametrize("size", sorted({side for size in SIZES for side in size}))
-@pytest.mark.parametrize("new_size", [640, 384])
+@pytest.mark.parametrize("new_size", [640, 384, 736, 1280])
 def test_the_weights_are_those_of_python(size: int, new_size: int) -> None:
     expected = weight_table(size, new_size)
 
@@ -49,9 +51,12 @@ def _assert_same_input(model: ModelSpec, *pictures: np.ndarray) -> None:
     )
 
 
+@pytest.mark.parametrize("model", [MODEL, WIDE], ids=["640x640", "736x1280"])
 @pytest.mark.parametrize("size", SIZES, ids=lambda size: f"{size[0]}x{size[1]}")
-def test_the_kernel_makes_the_input_of_the_model(size: tuple[int, int]) -> None:
-    _assert_same_input(MODEL, noise(*size))
+def test_the_kernel_makes_the_input_of_the_model(
+    size: tuple[int, int], model: ModelSpec
+) -> None:
+    _assert_same_input(model, noise(*size))
 
 
 @pytest.mark.parametrize("size", [(720, 1280), (1280, 720), (300, 1000)])

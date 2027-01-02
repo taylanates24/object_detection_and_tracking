@@ -62,12 +62,16 @@ def test_the_weights_and_the_order_give_the_resize_of_pillow(
     )
 
 
-@pytest.mark.parametrize("size", [(720, 1280), (1280, 720), (300, 1000)])
-def test_the_new_size_need_not_be_a_square(size: tuple[int, int]) -> None:
+@pytest.mark.parametrize("new_size", [(384, 640), (736, 1280)])
+@pytest.mark.parametrize("size", [(720, 1280), (1280, 720), (300, 1000), (1080, 1920)])
+def test_the_new_size_need_not_be_a_square(
+    size: tuple[int, int], new_size: tuple[int, int]
+) -> None:
+    """720p to 736 x 1280 keeps the width and makes the picture a little higher."""
     picture = noise(*size)
 
     np.testing.assert_array_equal(
-        _resized(picture, 384, 640), _pillow(picture, 384, 640)
+        _resized(picture, *new_size), _pillow(picture, *new_size)
     )
 
 
@@ -83,7 +87,10 @@ def test_the_table_gives_the_values_of_the_input_on_the_cpu(divide_by: float) ->
     assert value_table(divide_by).dtype == np.float32
 
 
-@pytest.mark.parametrize(("name", "expected"), [("dfine_s", True), ("yolox_x", False)])
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("dfine_s", True), ("dfine_s_1280x736", True), ("yolox_x", False)],
+)
 def test_only_a_resize_of_pillow_to_the_whole_input_runs_on_the_gpu(
     name: str, expected: bool
 ) -> None:
