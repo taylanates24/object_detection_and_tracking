@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from detection.detector import Engine, ModelDetector, Outputs
+from detection.detector import Engine, ModelDetector, Outputs, batch_hint
 from detection.model import ModelSpec
 from detection.preprocess import Scale
 from tracking import Detections
@@ -129,6 +129,7 @@ class CudaDetector(ModelDetector):
             raise SystemExit(
                 f"The input is made on the GPU as float32 of shape {expected}; the "
                 f"engine takes {engine.input_type} of shape {engine.input_shape}."
+                + batch_hint(engine.input_shape)
             )
         from detection.cuda_preprocess import CudaPreprocessor  # needs a GPU
 

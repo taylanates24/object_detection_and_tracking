@@ -50,8 +50,8 @@ void CudaPreprocessor::queue() const {
     const Buffers& now = *buffers_;
     check_cuda(cudaMemcpyAsync(now.picture.data(), now.staging.data(),
                                now.staging.bytes(), cudaMemcpyHostToDevice, stream_));
-    kernel_.launch(stream_, resize_blocks(input_), kResizeThreads,
-                   resize_arguments({now.picture.data(), now.size, now.x.addresses(),
+    kernel_.launch(stream_, resize_blocks(input_, 1), kResizeThreads,
+                   resize_arguments({now.picture.data(), 1, now.size, now.x.addresses(),
                                      now.y.addresses(), input_, reverse_channels_,
                                      values_.data(), destination_}));
 }

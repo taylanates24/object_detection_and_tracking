@@ -1,7 +1,7 @@
-// The input of a model from one picture, on the GPU: the bilinear resize of Pillow,
-// the order of the channels, the planes and the values of the pixels, as
-// detection/preprocess.py makes them on the CPU. One thread makes one pixel of the
-// input. The weights are integers, see detection/resample.py, so the sums are the
+// The input of a model from pictures of one size, on the GPU: the bilinear resize of
+// Pillow, the order of the channels, the planes and the values of the pixels, as
+// detection/preprocess.py makes them on the CPU. One thread makes one pixel of one
+// picture of the input. The weights are integers, see detection/resample.py, so the sums are the
 // same in any order and no rounding of the GPU takes part.
 //
 // detection/cuda_preprocess.py compiles this with NVRTC and defines PRECISION_BITS.
@@ -36,19 +36,23 @@ __device__ int to_pixel(int sum) {
 }
 
 extern "C" __global__ void resize_to_input(
-    const unsigned char* __restrict__ picture,  // (height, width, 3)
-    int width,
+    const unsigned char* __restrict__ pictures,  // (count, height, width, 3)
+    int count, int height, int width,
     const int* __restrict__ bounds_x, const int* __restrict__ weights_x, int taps_x,
     const int* __restrict__ bounds_y, const int* __restrict__ weights_y, int taps_y,
     int new_height, int new_width,
     int vertical_first,    // the columns are resized first, then the rows
     int reverse_channels,  // the planes are in the other order than the picture
     const float* __restrict__ values,  // the value of the model for a pixel
-    float* __restrict__ planes)        // (3, new_height, new_width)
+    float* __restrict__ planes)        // (count, 3, new_height, new_width)
 {
-    const int pixel = blockIdx.x * blockDim.x + threadIdx.x;
+    const int thread = blockIdx.x * blockDim.x + threadIdx.x;
     const int pixels = new_height * new_width;
-    if (pixel >= pixels) return;
+    if (thread >= count * pixels) return;
+    const int picture = thread / pixels;
+    const int pixel = thread % pixels;
+    const unsigned char* source = pictures + (long long)picture * height * width * CHANNELS;
+    float* target = planes + (long long)picture * CHANNELS * pixels;
 
     const Side across = {bounds_x, weights_x, taps_x, CHANNELS};
     const Side down = {bounds_y, weights_y, taps_y, (long long)CHANNELS * width};
@@ -60,7 +64,7 @@ extern "C" __global__ void resize_to_input(
     const Window outer = vertical_first ? x : y;
 
     for (int channel = 0; channel < CHANNELS; ++channel) {
-        const unsigned char* start = picture + inner.offset + outer.offset + channel;
+        const unsigned char* start = source + inner.offset + outer.offset + channel;
         int total = HALF;
         for (int j = 0; j < outer.count; ++j) {
             const unsigned char* line = start + j * outer.step;
@@ -71,6 +75,6 @@ extern "C" __global__ void resize_to_input(
             total += to_pixel(sum) * outer.weights[j];
         }
         const int plane = reverse_channels ? CHANNELS - 1 - channel : channel;
-        planes[(long long)plane * pixels + pixel] = values[to_pixel(total)];
+        target[(long long)plane * pixels + pixel] = values[to_pixel(total)];
     }
 }

@@ -188,6 +188,8 @@ class CudaPreprocessor:
             LaunchConfig(grid=blocks, block=THREADS),
             self._kernel,
             size.picture,
+            np.int32(1),  # one picture: only the C++ version runs batches
+            np.int32(size.shape[0]),
             np.int32(size.shape[1]),
             bounds_x,
             weights_x,

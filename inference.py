@@ -54,7 +54,7 @@ Work = tuple[Frame, Finder | None]
 
 def load_detector(config: DetectorConfig) -> Detector:
     """Load the model of the `detector` section; only this needs its packages."""
-    from detection.detector import ModelDetector
+    from detection.detector import ModelDetector, batch_hint
     from detection.model import read_model
 
     model = read_model(config.model)
@@ -66,7 +66,7 @@ def load_detector(config: DetectorConfig) -> Detector:
         raise SystemExit(
             f"{config.engine} takes images of shape {engine.input_shape} and gives "
             f"{engine.classes} scores for a box; {config.model} says {expected} and "
-            f"{len(model.classes)} classes."
+            f"{len(model.classes)} classes." + batch_hint(engine.input_shape)
         )
     from detection.resample import runs_on_gpu
 
