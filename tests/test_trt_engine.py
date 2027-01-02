@@ -112,6 +112,16 @@ def test_the_command_builds_an_engine_that_computes_the_model(tmp_path: Path) ->
     np.testing.assert_array_equal(scores, (images + 1).reshape(1, 12, 4))
 
 
+def test_an_engine_of_a_fixed_batch_computes_every_image(tmp_path: Path) -> None:
+    engine = _engine(_small_model(tmp_path / "small.onnx", batch=2), tmp_path)
+
+    assert engine.input_shape == (2, *SHAPE[1:])
+    images = np.random.default_rng(0).random((2, *SHAPE[1:]), np.float32)
+    boxes, scores = engine(images)
+    np.testing.assert_array_equal(boxes, (images * 2).reshape(2, 12, 4))
+    np.testing.assert_array_equal(scores, (images + 1).reshape(2, 12, 4))
+
+
 def test_the_parts_of_a_call_give_what_the_call_gives(tmp_path: Path) -> None:
     engine = _engine(_small_model(tmp_path / "small.onnx"), tmp_path)
     images = np.random.default_rng(0).random(SHAPE, np.float32)
