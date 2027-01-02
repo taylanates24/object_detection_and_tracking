@@ -267,6 +267,36 @@ def test_boxes_of_another_shape_are_refused(shape: tuple[int, ...], count: int) 
     assert tracker.update(None, DT).age.tolist() == [DT]  # the frame did not count
 
 
+@pytest.mark.parametrize(
+    "label", [1.7, -0.5, float("nan"), float("inf"), 1e300], ids=str
+)
+def test_a_label_that_is_not_a_whole_number_is_refused(label: float) -> None:
+    """The whole frame, even if the box of that label could not be used anyway."""
+    tracker = Tracker()
+    _seen_twice(tracker)
+    two = _found(_car(100), [100, 100, 100, 100])
+
+    for labels in ([label, 2.0], [2.0, label]):
+        with pytest.raises(
+            ValueError, match=f"whole numbers, got {re.escape(str(label))}"
+        ):
+            tracker.update(two._replace(labels=np.array(labels)), DT)
+
+    tracks = tracker.update(_found(_car(100), _car(400)), DT)
+    assert tracks.ids.tolist() == [0, 1]
+    assert tracks.age.tolist() == [0, 0]
+
+
+@pytest.mark.parametrize("kind", [float, np.float32, np.uint8, np.int64, list])
+def test_whole_labels_of_any_type_are_taken(kind: type) -> None:
+    given = [5.0] if kind is list else np.array([5], dtype=kind)
+
+    tracks = Tracker().update(_found(_car(100))._replace(labels=given), DT)
+
+    assert tracks.labels.tolist() == [5]
+    assert tracks.labels.dtype == int
+
+
 @pytest.mark.parametrize("name", ["scores", "labels"])
 @pytest.mark.parametrize("shape", [(), (2, 1), (1, 2), (2, 2), (0, 1)])
 def test_scores_and_labels_of_another_shape_are_refused(

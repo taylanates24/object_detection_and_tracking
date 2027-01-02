@@ -102,12 +102,30 @@ def _as_boxes(boxes: np.ndarray) -> np.ndarray:
     return array
 
 
-def _as_row(values: np.ndarray, name: str, kind: type) -> np.ndarray:
-    """Return the values as an (n,) array; any other shape is refused."""
+def _as_row(values: np.ndarray, name: str, kind: type | None) -> np.ndarray:
+    """Return the values as an (n,) array; any other shape is refused.
+
+    `None` keeps their type.
+    """
     array = np.asarray(values, dtype=kind)
     if array.ndim != 1:
         raise ValueError(f"{name} must have shape (n,), got {array.shape}")
     return array
+
+
+def _as_labels(labels: np.ndarray) -> np.ndarray:
+    """Return the labels as an (n,) array of whole numbers.
+
+    5.0 stands for 5, as some detectors give their classes as floats. Rounding 1.7
+    would make up a class, and no whole number stands for NaN.
+    """
+    array = _as_row(labels, "labels", None)
+    if array.dtype.kind not in "iub":  # not of whole numbers already
+        array = array.astype(float)
+        whole = (np.abs(array) < 2.0**63) & (array == np.floor(array))
+        if not whole.all():
+            raise ValueError(f"labels must be whole numbers, got {array[~whole][0]}")
+    return array.astype(int, copy=False)
 
 
 def _new_tracks(found: Detections, first_id: int, noise: MotionNoise) -> _Table:
@@ -198,7 +216,7 @@ class Tracker:
         """
         boxes = _as_boxes(detections.boxes)
         scores = _as_row(detections.scores, "scores", float)
-        labels = _as_row(detections.labels, "labels", int)
+        labels = _as_labels(detections.labels)
         counts = len(boxes), len(scores), len(labels)
         if len(set(counts)) != 1:
             raise ValueError("{} boxes, {} scores and {} labels".format(*counts))
