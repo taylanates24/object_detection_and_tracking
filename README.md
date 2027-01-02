@@ -122,8 +122,8 @@ The detector also takes [D-FINE](https://arxiv.org/abs/2410.13842), a detection 
 
 | Definition file | Input, width x height | Model |
 |---|---|---|
-| `models/dfine_s_1280x736.yaml`, the one in `inference.yaml` | 1280x736 | not published yet; it will be attached to the next release |
-| `models/dfine_s.yaml` | 640x640 | `dfine_s_640.onnx` of [release v2.1.0](https://github.com/taylanates24/object_detection_and_tracking/releases/tag/v2.1.0) |
+| `models/dfine_s_1280x736.yaml`, the one in `inference.yaml` | 1280x736 | `dfine_s_1280x736.onnx` of [release v2.2.0](https://github.com/taylanates24/object_detection_and_tracking/releases/tag/v2.2.0) |
+| `models/dfine_s.yaml` | 640x640 | `dfine_s_640.onnx` of [release v2.2.0](https://github.com/taylanates24/object_detection_and_tracking/releases/tag/v2.2.0) |
 
 The ONNX export of D-FINE takes a second input and returns the best pairs of a box and a class. `export/adapt_dfine.py` turns it into the inputs and outputs above, without any code of D-FINE. With your own export for 1280x736:
 
@@ -139,7 +139,7 @@ python -m export.build_engine --input dfine_s_1280x736_fp16.onnx \
 
 The last command, which needs the GPU, is explained [below](#run-it-with-tensorrt); `dfine_s_1280x736.engine` is the name in `inference.yaml`.
 
-The model of the release has these inputs and outputs already, so it needs no `adapt_dfine`. Build its engine in the same way, with `models/dfine_s.yaml`, and set `model` and `engine` in `inference.yaml` to the two files:
+The models of the release have these inputs and outputs already, so they need no `adapt_dfine`. For the 1280x736 one, run the last two commands above; `inference.yaml` names it already. Build the engine of the 640x640 one in the same way, with `models/dfine_s.yaml`, and set `model` and `engine` in `inference.yaml` to the two files:
 
 ```bash
 python -m export.to_fp16 --input dfine_s_640.onnx --output dfine_s_640_fp16.onnx \
