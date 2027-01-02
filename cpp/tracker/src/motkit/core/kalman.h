@@ -5,9 +5,9 @@
 
 #include <array>
 
-#include "detections.h"
+#include "motkit/core/detections.h"
 
-namespace kalman {
+namespace motkit::core::kalman {
 
 // What can change between two frames; time in seconds. See `MotionNoise` in Python.
 struct MotionNoise {
@@ -44,4 +44,4 @@ void correct(State& state, const Box& box);
 
 Box box_of(const State& state);
 
-}  // namespace kalman
+}  // namespace motkit::core::kalman

@@ -1,9 +1,9 @@
-#include "kalman.h"
+#include "motkit/core/kalman.h"
 
 #include <cmath>
 #include <cstddef>
 
-namespace kalman {
+namespace motkit::core::kalman {
 namespace {
 
 constexpr double kMinSize = 1.0;  // pixels; a predicted box is never lower or thinner
@@ -79,4 +79,4 @@ Box box_of(const State& state) {
     return {y - height / 2, x - width / 2, y + height / 2, x + width / 2};
 }
 
-}  // namespace kalman
+}  // namespace motkit::core::kalman

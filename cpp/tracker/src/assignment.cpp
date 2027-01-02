@@ -11,12 +11,14 @@
 // of motkit/tracking/assignment.py and of `scipy.optimize.linear_sum_assignment`: from
 // the last job to the first, and the last of the list takes the place of a settled one.
 
-#include "assignment.h"
+#include "motkit/core/assignment.h"
 
 #include <algorithm>
 #include <limits>
 #include <numeric>
 #include <utility>
+
+namespace motkit::core {
 
 namespace {
 
@@ -150,3 +152,5 @@ private:
 std::vector<Pair> best_assignment(const Matrix& values) {
     return Solver(values).solve();
 }
+
+}  // namespace motkit::core

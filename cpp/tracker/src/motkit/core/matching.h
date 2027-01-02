@@ -3,8 +3,10 @@
 
 #include <vector>
 
-#include "assignment.h"
-#include "detections.h"
+#include "motkit/core/assignment.h"
+#include "motkit/core/detections.h"
+
+namespace motkit::core {
 
 // The overlap of two boxes; 0 if neither has an area.
 double iou(const Box& first, const Box& second);
@@ -13,3 +15,5 @@ double iou(const Box& first, const Box& second);
 // the pairs under the threshold. A box is in one pair at most.
 std::vector<Pair> match(const std::vector<Box>& tracks,
                         const std::vector<Detection>& detections, double threshold);
+
+}  // namespace motkit::core

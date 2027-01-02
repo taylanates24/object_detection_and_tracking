@@ -1,13 +1,8 @@
-// What the detector found. Boxes are y1, x1, y2, x2 in pixels.
+// The types of the core of the tracker (`cpp/tracker`) under the names that the
+// program uses.
 #pragma once
 
-#include <array>
-#include <cstdint>
+#include "motkit/core/detections.h"
 
-using Box = std::array<double, 4>;
-
-struct Detection {
-    Box box;
-    double score;
-    std::int64_t label;
-};
+using motkit::core::Box;
+using motkit::core::Detection;

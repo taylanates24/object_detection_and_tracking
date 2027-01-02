@@ -48,24 +48,26 @@ set(YAML_CPP_BUILD_TOOLS OFF)
 FetchContent_MakeAvailable(yaml-cpp)
 set_target_properties(yaml-cpp PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
 
+# The tracker, a library that is also built and used on its own. Here it is compiled
+# with the warnings and the sanitizers of the rest.
+add_subdirectory(tracker)
+target_link_libraries(motkit_tracker PRIVATE sort_options)
+
 # The parts that need no GPU.
 add_library(
   sort_cpu STATIC
-  src/assignment.cpp
   src/config.cpp
   src/config_checks.cpp
   src/detector.cpp
-  src/kalman.cpp
-  src/matching.cpp
   src/model.cpp
   src/postprocess.cpp
   src/resample.cpp
   src/stamps.cpp
-  src/tracker.cpp
   src/yaml_scalar.cpp
   src/yaml_value.cpp)
-target_include_directories(sort_cpu PUBLIC src)
-target_link_libraries(sort_cpu PUBLIC sort_options yaml-cpp::yaml-cpp)
+# tracker/src holds the headers of the core of the tracker, which the program uses.
+target_include_directories(sort_cpu PUBLIC src tracker/src)
+target_link_libraries(sort_cpu PUBLIC motkit::tracker sort_options yaml-cpp::yaml-cpp)
 
 # The programs that tests/cpp calls, in the build directory itself.
 foreach(tool assign detector_steps postprocess read_config resize_on_cpu track
